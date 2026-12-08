@@ -396,6 +396,8 @@ def create_map(state: UIState, *, status_label: Label, population_label: Label) 
                         refresh_marker("A" if key == "endpoint_a" else "B")
                         show_pair_status()
                         set_map_mode(state, "view")
+                        if state.endpoint_a is not None and state.endpoint_b is not None:
+                            ui.timer(0, show_initial_population, once=True)
 
                 with ui.row():
                     ui.button("Отмена", on_click=cancel_endpoint).props("flat")
@@ -657,7 +659,7 @@ def create_map(state: UIState, *, status_label: Label, population_label: Label) 
             map_element.on("init", attach_segment_events)
 
         else:
-            def on_real_map(e) -> None:
+            async def on_real_map(e) -> None:
                 if not state.graph_loaded or state.routing_graph is None or state.map_mode not in ("A", "B"):
                     return
                 position = e.args.get("latlng")
@@ -683,6 +685,8 @@ def create_map(state: UIState, *, status_label: Label, population_label: Label) 
                     refresh_marker(endpoint)
                     show_pair_status()
                     set_map_mode(state, "view")
+                    if state.endpoint_a is not None and state.endpoint_b is not None:
+                        await show_initial_population()
 
             map_element.on("map-click", on_real_map)
 

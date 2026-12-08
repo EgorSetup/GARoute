@@ -77,18 +77,12 @@ def test_preset_keeps_results() -> None:
     assert len(state.run_results) == 1
 
 
-def test_editing_fixed_preset_weights_requires_confirmation_with_results() -> None:
+def test_editing_fixed_preset_weights_applies_without_confirmation() -> None:
     state = fixture_state()
     request_condition_change(state, propose_fitness_change(state, "preset", "fast"))
     proposal = propose_fitness_change(state, "weights", (80, 10, 10))
     request_condition_change(state, proposal)
-    assert state.pending_change is proposal
-    assert state.config.fitness.preset == "fast"
-    cancel_change(state)
-    assert state.config.fitness.preset == "fast"
-    assert len(state.run_results) == 1
-    request_condition_change(state, proposal)
-    confirm_change(state)
+    assert state.pending_change is None
     assert state.config.fitness.preset == "custom"
     assert state.config.fitness.weights == (0.8, 0.1, 0.1)
     assert state.run_results == []
@@ -125,9 +119,7 @@ def two_run_state(context: RouteContext) -> UIState:
     return state
 
 
-@pytest.mark.parametrize("kind", (
-    "endpoint_a", "endpoint_b", "traffic", "ga", "penalty", "easy_limit", "normalization",
-))
+@pytest.mark.parametrize("kind", ("endpoint_a", "endpoint_b", "traffic", "ga"))
 def test_real_series_cancel_and_confirm_each_condition(route_context: RouteContext,
                                                         kind: str) -> None:
     state = two_run_state(route_context)
@@ -146,11 +138,7 @@ def test_real_series_cancel_and_confirm_each_condition(route_context: RouteConte
             return propose_traffic_edit(state, "test", 1)
         if kind == "ga":
             return propose_setting_change(state, "population_size", 5)
-        if kind == "penalty":
-            return propose_penalty_change(state, 0, 3)
-        if kind == "easy_limit":
-            return propose_fitness_change(state, "easy_length_delta", 60)
-        return propose_fitness_change(state, "normalization_mode", "manual")
+        raise AssertionError(f"unknown condition kind: {kind}")
 
     previous_config = state.config
     previous_runs = tuple(state.saved_runs)
@@ -181,6 +169,25 @@ def test_real_series_cancel_and_confirm_each_condition(route_context: RouteConte
     assert not state.chart_data
     assert ("playback", 0) in observed and ("charts", 0) in observed
     assert ("cards", 0) in observed and ("layers", 0) in observed
+
+
+@pytest.mark.parametrize("kind", ("penalty", "easy_limit", "normalization", "max_generations"))
+def test_non_population_setting_applies_without_confirmation(route_context: RouteContext,
+                                                              kind: str) -> None:
+    state = two_run_state(route_context)
+    if kind == "penalty":
+        change = propose_penalty_change(state, 0, 3)
+    elif kind == "easy_limit":
+        change = propose_fitness_change(state, "easy_length_delta", 60)
+    elif kind == "normalization":
+        change = propose_fitness_change(state, "normalization_mode", "manual")
+    else:
+        change = propose_setting_change(state, "max_generations", 4)
+    assert not change.errors
+    request_condition_change(state, change)
+    assert state.pending_change is None
+    assert not state.saved_runs and not state.run_results
+    assert state.base_population is None
 
 
 def test_late_result_cannot_restore_cleared_series(route_context: RouteContext) -> None:

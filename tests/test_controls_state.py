@@ -161,7 +161,7 @@ def test_reduced_penalty_catalog() -> None:
     assert catalog[4].working_points == 5
 
 
-def test_penalty_change_uses_confirmation() -> None:
+def test_penalty_change_applies_without_confirmation() -> None:
     state = UIState()
     assert state.config.fitness.penalties[0] == 5
     assert propose_penalty_change(state, 0, 16).errors
@@ -169,11 +169,6 @@ def test_penalty_change_uses_confirmation() -> None:
     state.initial_population = object()
     pending = propose_penalty_change(state, 0, 4)
     request_condition_change(state, pending)
-    assert state.config.fitness.penalties[0] == 5
-    assert state.pending_change == pending
-    cancel_change(state)
-    assert state.initial_population is not None
-    request_condition_change(state, pending)
-    confirm_change(state)
+    assert state.pending_change is None
     assert state.config.fitness.penalties[0] == 4
     assert state.initial_population is None

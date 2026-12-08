@@ -274,7 +274,7 @@ def request_condition_change(state: UIState, change: PendingChange) -> PendingCh
         return change
     if state.active_run_id is not None and change.key != "playback_speed":
         return PendingChange(change.key, change.value, None, ("Расчёт уже выполняется",))
-    if state.initial_population_running and change.key in ("traffic_edit", "traffic_reset"):
+    if state.initial_population_running and change.key != "playback_speed":
         return PendingChange(change.key, change.value, None, ("Формирование P0 ещё выполняется",))
     if state.pending_change is not None:
         return PendingChange(change.key, change.value, None, ("Есть незавершённое изменение",))
@@ -292,6 +292,14 @@ def request_condition_change(state: UIState, change: PendingChange) -> PendingCh
         state.run_results or state.generation_history or state.chart_data or state.initial_population
     ):
         apply_setting_change(state, change)
+    elif change.key not in (
+        "population_size", "initial_length_factor", "min_waypoints", "max_waypoints",
+        "attempts_per_slot", "max_copies", "random_weight_strength",
+        "traffic_edit", "traffic_reset", "settings_reset",
+    ):
+        state.pending_change = change
+        state.pending_base_config = state.config
+        confirm_change(state)
     else:
         state.pending_change = change
         state.pending_base_config = state.config

@@ -3,7 +3,7 @@
 import asyncio
 from dataclasses import dataclass
 
-from nicegui import ui
+from nicegui import background_tasks, ui
 from nicegui.elements.tabs import TabPanels, Tabs
 from nicegui.elements.label import Label
 
@@ -111,9 +111,6 @@ def _build_left_panel(state: UIState, open_results) -> tuple[Label, Label]:
                                         ("view", "Просмотр"), ("traffic", "Пробки"))
                 }
         with ui.element("section").classes("panel-section"):
-            p0_button = ui.button(
-                "Начальная популяция", on_click=lambda: state.create_p0() if state.create_p0 else None,
-            ).props("outline dense").classes("w-full")
             async def calculate() -> None:
                 handle, error = start_run(state)
                 if handle is None:
@@ -173,11 +170,6 @@ def _build_left_panel(state: UIState, open_results) -> tuple[Label, Label]:
                         button.props(add="outline", remove="color=positive unelevated")
                     if mode in ("A", "B"):
                         button.set_text(("✓ " if selected else "") + ("Точка A" if mode == "A" else "Точка B"))
-                if (state.graph_loaded and state.endpoint_a is not None and state.endpoint_b is not None
-                        and not state.initial_population_running and state.active_run_id is None):
-                    p0_button.enable()
-                else:
-                    p0_button.disable()
                 retry_button.set_visibility(state.graph_load_failed)
 
             state.refresh_map_controls = refresh_map_controls
@@ -226,6 +218,12 @@ def _build_left_panel(state: UIState, open_results) -> tuple[Label, Label]:
 def _build_right_panel(state: UIState) -> tuple[Tabs, TabPanels, object]:
     with ui.element("aside").classes("side-panel right-panel"):
         pending_ui: dict[str, object] = {}
+
+        def regenerate_population() -> None:
+            if (state.endpoint_a is not None and state.endpoint_b is not None
+                    and state.initial_population is None and state.create_p0 is not None):
+                background_tasks.create(state.create_p0(), name="regenerate P0 after settings change")
+
         with ui.dialog().props("persistent") as change_dialog, ui.card():
             ui.label("Изменение условий расчёта").classes("panel-heading")
             ui.label(
@@ -243,6 +241,7 @@ def _build_right_panel(state: UIState) -> tuple[Tabs, TabPanels, object]:
 
             def confirm() -> None:
                 confirm_change(state)
+                regenerate_population()
                 committed = pending_ui.pop("committed", None)
                 pending_ui.pop("restore", None)
                 change_dialog.close()
@@ -263,6 +262,7 @@ def _build_right_panel(state: UIState) -> tuple[Tabs, TabPanels, object]:
                 change_dialog.open()
             else:
                 committed()
+                regenerate_population()
 
         with ui.tabs().classes("w-full") as tabs:
             settings = ui.tab("Настройки")
