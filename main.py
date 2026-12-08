@@ -18,4 +18,5 @@ def index() -> None:
 
 
 if __name__ in {"__main__", "__mp_main__"}:
-    ui.run(title="GARoute", host="127.0.0.1", port=8080, reload=False, show=False)
+    ui.run(title="GARoute", host="127.0.0.1", port=8080, reload=False, show=False,
+           uvicorn_logging_level="critical", access_log=False)

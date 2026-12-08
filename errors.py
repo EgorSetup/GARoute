@@ -5,12 +5,10 @@
 """
 
 import asyncio
-import logging
 from collections.abc import Callable
 from typing import TypeVar
 
 
-logger = logging.getLogger("garoute")
 T = TypeVar("T")
 
 # Переводы состояний сбоев, которые могут попасть в результат запуска.
@@ -76,7 +74,6 @@ async def run_worker(operation: Callable[..., T], *args: object,
     try:
         return await asyncio.to_thread(operation, *args)
     except expected as error:
-        logger.exception("Ошибка фоновой задачи %s", getattr(operation, "__name__", "worker"))
         return recover_with(error)
 
 
