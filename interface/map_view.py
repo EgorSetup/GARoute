@@ -238,7 +238,7 @@ def create_map(state: UIState) -> MapHandle:
                 }}
                 run_layers.append(map_element.generic_layer(
                     name="geoJSON", args=[feature, {"style": {
-                        "color": record.color, "weight": 4, "opacity": 0.6,
+                        "color": "#ffd21f", "weight": 8, "opacity": 1,
                         "interactive": False,
                     }}],
                 ))
@@ -247,10 +247,25 @@ def create_map(state: UIState) -> MapHandle:
         state.refresh_run_overlays = refresh_run_overlays
 
         def show_saved_best(record: SavedRun) -> None:
+            # Clear every category of route overlay before drawing the saved
+            # run's actual global best, independently of the playback frame.
             clear_run_layers(map_element, population_layers)
             clear_run_layers(map_element, playback_layers)
+            clear_run_layers(map_element, run_layers)
             state.displayed_run_id = record.run_id
-            refresh_run_overlays()
+            if record.outcome.best is None or state.normalized_roads is None:
+                return
+            feature = {"type": "Feature", "geometry": {
+                "type": "LineString",
+                "coordinates": route_geometry(record.outcome.best.route, state.normalized_roads),
+            }}
+            run_layers.append(map_element.generic_layer(
+                name="geoJSON", args=[feature, {"style": {
+                    "color": "#ffd21f", "weight": 8, "opacity": 1,
+                    "interactive": False,
+                }}],
+            ))
+            set_route_visibility(run_layers)
 
         state.show_saved_best = show_saved_best
 
