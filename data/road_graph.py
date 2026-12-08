@@ -193,6 +193,13 @@ def _search(
 ) -> Route | None:
     if start not in context.graph or end not in context.graph or start == end:
         return None
+    large_graph = len(context.graph) > 500
+    if complete and large_graph:
+        # Обычно достаточно одного состояния на входящее ребро. Если быстрый
+        # поиск отсёк нужную альтернативу, ниже остаётся ограниченный полный.
+        quick = _search(start, end, context, rng, incoming, outgoing, weight, False)
+        if quick is not None:
+            return quick
     if incoming is not None and (incoming[1] != start or not _traversable(incoming, context)):
         return None
     if outgoing is not None and (outgoing[0] != end or not _traversable(outgoing, context)):
@@ -204,10 +211,13 @@ def _search(
         (start, incoming): [(0.0, frozenset({start}))],
     }
     best_cost: dict[tuple[Hashable, EdgeId | None], float] = {(start, incoming): 0.0}
+    label_count = 1
 
     def enqueue(cost: float, neighbor: Hashable, edge_id: EdgeId,
                 path: tuple[EdgeId, ...], visited: frozenset[Hashable]) -> None:
         """Отсекать только путь, доминируемый по стоимости и посещённым вершинам."""
+
+        nonlocal label_count
 
         state = (neighbor, edge_id)
         if not complete:
@@ -219,11 +229,14 @@ def _search(
         previous_labels = labels.setdefault(state, [])
         if any(old_cost <= cost and old_visited <= visited for old_cost, old_visited in previous_labels):
             return
+        if large_graph and label_count >= 5000:
+            return
         previous_labels[:] = [
             (old_cost, old_visited) for old_cost, old_visited in previous_labels
             if not (cost <= old_cost and visited <= old_visited)
         ]
         previous_labels.append((cost, visited))
+        label_count += 1
         heappush(queue, (cost, next(order), neighbor, edge_id, path, visited))
 
     while queue:
@@ -272,8 +285,9 @@ def find_connector(
 ) -> Route | None:
     """Искать простой подмаршрут; быстрый отказ не доказывает недостижимость.
 
-    complete=True сохраняет альтернативы с разными посещёнными вершинами
-    для точных эталонов и проверки достижимости.
+    complete=True сохраняет альтернативы с разными посещёнными вершинами.
+    На городском графе сначала применяется быстрый поиск, а запасной полный
+    ограничен числом меток, чтобы сервер не исчерпал память.
     """
 
     return _search(start, end, context, rng, incoming, outgoing, weight, complete)
