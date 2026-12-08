@@ -2,12 +2,14 @@
 
 from dataclasses import replace
 
+import pytest
+
 from algorithm.genetic.evolution import run_evolution
 from algorithm.genetic.initialization import PopulationResult
 from algorithm.models import RouteContext
 from data.road_graph import NormalizedRoadData
 from interface.controls import UIState, ChangeProposal, apply_condition_change
-from interface.run_state import start_run, apply_run_completion
+from interface.run_state import append_run_result, start_run, apply_run_completion
 from test_evolution import production_input
 
 
@@ -51,6 +53,8 @@ def test_failure_not_success(route_context: RouteContext) -> None:
     assert apply_run_completion(state, handle.run_id, failure)
     assert state.saved_runs == [] and state.generation_history == []
     assert state.run_error == "attempts_exhausted"
+    with pytest.raises(ValueError, match="В историю можно добавлять только завершённые запуски"):
+        append_run_result(state, handle.run_id, handle.run_input, failure)
 
 
 def test_preflight_rejects_busy_p0_and_unknown_speed(route_context: RouteContext) -> None:

@@ -190,7 +190,7 @@ def append_run_result(state: UIState, run_id: str, run_input: RunInput,
     """Добавить успешный запуск в историю."""
 
     if outcome.status != "completed":
-        raise ValueError("Сравнивать можно только завершённые запуски")
+        raise ValueError("В историю можно добавлять только завершённые запуски")
     if any(run.run_id == run_id for run in state.saved_runs):
         raise ValueError("Идентификатор запуска уже используется")
     record = SavedRun(
