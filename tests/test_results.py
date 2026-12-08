@@ -10,7 +10,6 @@ from algorithm.models import RouteContext
 from data.road_graph import NormalizedRoadData
 from interface.controls import UIState
 from interface.run_state import apply_run_completion, select_run, set_run_visibility, start_run
-from interface.results import generation_failure_detail
 from test_evolution import production_input
 
 
@@ -63,12 +62,11 @@ def test_three_presets_share_exact_p0_chromosomes(route_context: RouteContext) -
     assert len(state.saved_runs) == 3
 
 
-def test_failed_generation_explains_attempts(route_context: RouteContext) -> None:
+def test_failed_generation_retains_diagnostic_data(route_context: RouteContext) -> None:
     outcome = run_evolution(production_input(route_context, max_copies=1, attempts_per_slot=1))
     assert outcome.status == "failed" and outcome.failed_generation is not None
-    detail = generation_failure_detail(outcome)
-    assert detail is not None and "Попыток:" in detail and "принято" in detail
-    assert "причины отказов:" in detail and "параметры ГА" in detail
+    assert outcome.failed_generation.attempts >= 1
+    assert outcome.failed_generation.rejections
 
 
 def test_run_metadata(route_context: RouteContext) -> None:

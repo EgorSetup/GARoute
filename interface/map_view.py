@@ -11,7 +11,6 @@ import networkx as nx
 from pyproj import Geod
 
 from nicegui import ui
-from nicegui.elements.label import Label
 from nicegui.elements.leaflet.leaflet import Leaflet
 
 from algorithm.genetic.initialization import (
@@ -32,7 +31,6 @@ from interface.controls import (
     RoutePreview, UIState, cancel_change, confirm_change, request_condition_change,
     propose_traffic_edit, reset_traffic, select_endpoint,
 )
-from interface.results import population_status_text
 from interface.run_state import SavedRun
 from algorithm.genetic.evolution import GenerationSnapshot
 from visualization.history_view import generation_layers
@@ -58,17 +56,9 @@ def set_map_mode(state: UIState, mode: str) -> bool:
 
 @dataclass(slots=True)
 class MapHandle:
-    """Карта и строка её состояния."""
+    """Элемент карты."""
 
     element: Leaflet
-    status_label: Label
-
-
-def show_load_error(handle: MapHandle, error: OSMLoadError) -> None:
-    """Показать тип и причину сбоя загрузки без подмены его пустой картой."""
-
-    prefix = {"network": "Ошибка сети", "format": "Ошибка данных OSM", "empty": "Пустая область"}
-    handle.status_label.set_text(f"{prefix.get(error.kind, 'Ошибка загрузки')}: {error.detail}")
 
 
 def snap_to_node(coords: tuple[float, float], graph: nx.MultiDiGraph, endpoint: str) -> object | None:
@@ -184,9 +174,6 @@ def create_map(state: UIState) -> MapHandle:
         tile_layer = map_element.layers[0]
         tile_layer.url_template = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
         tile_layer.options["attribution"] = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-        with ui.column().classes("map-feedback"):
-            status_label = ui.label("Загрузка дорог…").classes("panel-copy")
-            population_label = ui.label("").classes("panel-copy")
         markers: dict[str, object] = {}
         graph_layers: list[object] = []
         population_layers: list[object] = []
@@ -194,6 +181,11 @@ def create_map(state: UIState) -> MapHandle:
         run_layers: list[object] = []
         segment_layers: dict[str, object] = {}
         rendered_levels: dict[str, int] = {}
+
+        def set_error(failed: bool) -> None:
+            state.ui_error = failed
+            if state.refresh_run is not None:
+                state.refresh_run()
 
         def set_route_visibility(layers: list[object]) -> None:
             for layer in layers:
@@ -277,7 +269,6 @@ def create_map(state: UIState) -> MapHandle:
                 state.refresh_normalization()
             if state.refresh_easy is not None:
                 state.refresh_easy()
-            population_label.set_text("P0 ещё не сформирована")
             if state.refresh_run is not None:
                 state.refresh_run()
 
@@ -290,12 +281,10 @@ def create_map(state: UIState) -> MapHandle:
             def cancel_traffic() -> None:
                 cancel_change(state)
                 traffic_dialog.close()
-                status_label.set_text("Изменение пробки отменено")
 
             def confirm_traffic() -> None:
                 confirm_change(state)
                 traffic_dialog.close()
-                status_label.set_text("Дорожные условия изменены; прежние результаты удалены")
 
             with ui.row():
                 ui.button("Отмена", on_click=cancel_traffic).props("flat")
@@ -304,11 +293,12 @@ def create_map(state: UIState) -> MapHandle:
         def submit_traffic(proposal) -> None:
             result = request_condition_change(state, proposal)
             if result.errors:
-                status_label.set_text(result.errors[0])
+                set_error(True)
             elif state.pending_change is not None:
+                set_error(False)
                 traffic_dialog.open()
             else:
-                status_label.set_text("Дорожные условия изменены")
+                set_error(False)
 
         def request_reset() -> None:
             if state.segment_levels:
@@ -324,26 +314,9 @@ def create_map(state: UIState) -> MapHandle:
             if action not in ("increase", "decrease"):
                 return
             delta = 1 if action == "increase" else -1
-            previous = state.segment_levels.get(segment_id, 1)
             submit_traffic(propose_traffic_edit(state, segment_id, delta))
-            if state.pending_change is None and previous != state.segment_levels.get(segment_id, 1):
-                effective = {state.traffic_levels.get(interval.edge_id, 1)
-                             for segment in state.traffic_segments.segments
-                             if segment.segment_id == segment_id for interval in segment.coverage}
-                status_label.set_text(
-                    f"Сегмент {segment_id}: уровень {state.segment_levels.get(segment_id, 1)}; "
-                    f"связанные рёбра: {', '.join(map(str, sorted(effective)))}"
-                )
 
         ui.on("garoute-traffic-segment", on_traffic_segment)
-
-        def show_pair_status() -> None:
-            if state.endpoint_a is not None and state.endpoint_b is not None:
-                status_label.set_text("A/B выбраны и направленно достижимы.")
-            elif state.endpoint_a is not None:
-                status_label.set_text("Точка A выбрана; теперь выберите B")
-            elif state.endpoint_b is not None:
-                status_label.set_text("Точка B выбрана; теперь выберите A")
 
         def refresh_marker(endpoint: str) -> None:
             node = state.endpoint_a if endpoint == "A" else state.endpoint_b
@@ -373,7 +346,6 @@ def create_map(state: UIState) -> MapHandle:
                 endpoint_dialog.close()
                 if key in ("endpoint_a", "endpoint_b"):
                     refresh_marker("A" if key == "endpoint_a" else "B")
-                    show_pair_status()
                     set_map_mode(state, "view")
                     if state.endpoint_a is not None and state.endpoint_b is not None:
                         ui.timer(0, show_initial_population, once=True)
@@ -387,7 +359,7 @@ def create_map(state: UIState) -> MapHandle:
                     return
                 state.graph_loading = True
                 state.graph_load_failed = False
-                status_label.set_text("Загрузка дорог…")
+                state.ui_error = False
                 if state.refresh_run is not None:
                     state.refresh_run()
                 if state.refresh_map_controls is not None:
@@ -397,8 +369,7 @@ def create_map(state: UIState) -> MapHandle:
                      segments, levels) = await asyncio.to_thread(
                         _prepare_roads, state.config.ga.segment_length_m,
                     )
-                except OSMLoadError as error:
-                    show_load_error(MapHandle(map_element, status_label), error)
+                except OSMLoadError:
                     state.graph_loading = False
                     state.graph_load_failed = True
                     if state.refresh_run is not None:
@@ -442,7 +413,6 @@ def create_map(state: UIState) -> MapHandle:
                         )
                         layer.run_method(":on", f"'{event}'", callback)
                 refresh_layers()
-                status_label.set_text("Дороги готовы · выберите A и B")
                 if state.refresh_map_controls is not None:
                     state.refresh_map_controls()
 
@@ -456,6 +426,7 @@ def create_map(state: UIState) -> MapHandle:
                         or state.endpoint_a is None or state.endpoint_b is None):
                     return
                 state.initial_population_running = True
+                state.ui_error = False
                 if state.refresh_map_controls is not None:
                     state.refresh_map_controls()
                 if state.refresh_run is not None:
@@ -468,7 +439,6 @@ def create_map(state: UIState) -> MapHandle:
                     if state.refresh_run is not None:
                         state.refresh_run()
 
-                population_label.set_text("Формирую P0…")
                 graph = state.routing_graph
                 roads = state.normalized_roads
                 start, end = state.endpoint_a, state.endpoint_b
@@ -483,12 +453,12 @@ def create_map(state: UIState) -> MapHandle:
                             generate_initial_population, context, config, Random(),
                             production_weight_strategy(config.random_weight_strength),
                         )
-                    except (ValueError, OverflowError) as error:
-                        population_label.set_text(f"Базовая P0 не сформирована: {error}")
+                    except (ValueError, OverflowError):
+                        set_error(True)
                         finish()
                         return
                     if base.error is not None:
-                        population_label.set_text(population_status_text(base))
+                        set_error(True)
                         finish()
                         return
                     if (state.endpoint_a, state.endpoint_b, state.config) != (start, end, app_config):
@@ -585,10 +555,8 @@ def create_map(state: UIState) -> MapHandle:
                 if result.error is None:
                     population_layers.extend(render_population(map_element, result.population, roads))
                     set_route_visibility(population_layers)
-                status = population_status_text(result)
-                if complexity_error is not None:
-                    status += f" C не вычислена: {complexity_error}."
-                population_label.set_text(status)
+                if result.error is not None or complexity_error is not None:
+                    set_error(True)
                 if state.refresh_population_results is not None:
                     state.refresh_population_results()
                 if state.refresh_normalization is not None:
@@ -610,26 +578,27 @@ def create_map(state: UIState) -> MapHandle:
             coords = (float(position["lat"]), float(position["lng"]))
             if not (GAROUTE_AREA.south <= coords[0] <= GAROUTE_AREA.north
                     and GAROUTE_AREA.west <= coords[1] <= GAROUTE_AREA.east):
-                status_label.set_text("Выберите точку внутри загруженной области")
+                set_error(True)
                 return
             endpoint = state.map_mode
             node = snap_to_node(coords, state.routing_graph, endpoint)
             if node is None:
-                status_label.set_text("В области нет доступной автомобильной вершины")
+                set_error(True)
                 return
             proposal = select_endpoint(state, endpoint, node)
             result = request_condition_change(state, proposal)
             if result.errors:
-                status_label.set_text(result.errors[0])
+                set_error(True)
             elif state.pending_change is not None:
+                set_error(False)
                 endpoint_dialog.open()
             else:
+                set_error(False)
                 refresh_marker(endpoint)
-                show_pair_status()
                 set_map_mode(state, "view")
                 if state.endpoint_a is not None and state.endpoint_b is not None:
                     await show_initial_population()
 
         map_element.on("map-click", on_real_map)
 
-    return MapHandle(element=map_element, status_label=status_label)
+    return MapHandle(element=map_element)

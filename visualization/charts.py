@@ -148,8 +148,6 @@ def render_charts(history_supplier: Callable[[], Sequence[GenerationSnapshot]]) 
                     png = BUILDERS[index](history)
                     uri = "data:image/png;base64," + b64encode(png).decode("ascii")
                     ui.image(uri).classes("w-full")
-                else:
-                    ui.label("Нет данных поколений.").classes("panel-copy")
 
     refresh()
     return refresh

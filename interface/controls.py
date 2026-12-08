@@ -70,6 +70,7 @@ class UIState:
     create_p0: Callable[[], object] | None = None
     load_roads: Callable[[], object] | None = None
     graph_load_failed: bool = False
+    ui_error: bool = False
     generation_index: int = 0
     run_results: list[object] = field(default_factory=list)
     saved_runs: list[object] = field(default_factory=list)
@@ -377,6 +378,7 @@ def confirm_change(state: UIState) -> UIState:
     state.latest_run = None
     state.run_status = "idle"
     state.run_error = None
+    state.ui_error = False
     state.highlighted_route_ids.clear()
     state.generation_index = 0
     if state.refresh_playback is not None:
@@ -613,8 +615,6 @@ def build_fitness_controls(state: UIState, submit: SubmitChange) -> None:
                              f"T_min: {state.easy_references.time_min_s:.2f} с").classes("panel-copy")
                 elif state.easy_reference_error is not None:
                     ui.label(state.easy_reference_error).classes("setting-error")
-                else:
-                    ui.label("Lmin/Tmin: ожидается P0").classes("panel-copy")
                 fields = (("easy_length_delta", "Превышение длины δL, %"),
                           ("easy_time_delta", "Превышение времени δT, %"))
                 for key, label in fields:
@@ -650,9 +650,8 @@ def build_normalization_controls(state: UIState, submit: SubmitChange) -> None:
                 if fitness.normalization_mode == "auto":
                     scales = state.initial_scales
                     if scales is None:
-                        ui.label(state.initial_scale_error or "Эталоны: ожидается P0").classes(
-                            "setting-error" if state.initial_scale_error else "panel-copy"
-                        )
+                        if state.initial_scale_error:
+                            ui.label(state.initial_scale_error).classes("setting-error")
                     else:
                         for label, value in (("Tref, секунды", scales.time_s),
                                              ("Lref, метры", scales.length_m),

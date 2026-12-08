@@ -50,7 +50,7 @@ STYLE = """
   .panel-section:last-child { border-bottom: 0; }
   .mode-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px; }
   .mode-grid .q-btn { min-width: 0; padding: 4px 3px; font-size: 11px; }
-  .layer-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px; }
+  .layer-grid { display: grid; grid-template-columns: 1fr; gap: 4px; }
   .layer-grid .q-toggle { min-width: 0; font-size: 12px; }
   .left-panel { display: flex; flex-direction: column; gap: 8px; }
   .left-bottom { margin-top: auto; }
@@ -60,9 +60,6 @@ STYLE = """
     border: 1px solid var(--line); border-radius: 12px; overflow: hidden;
     background: #f4f7f8; }
   .map-canvas { width: 100%; height: 100%; min-height: 500px; }
-  .map-feedback { position: absolute; left: 8px; top: 8px; z-index: 450;
-    max-width: min(420px, 85%); background: rgba(255,255,255,.9);
-    border-radius: 6px; padding: 2px 6px; pointer-events: none; }
   .right-panel { padding: 0; display: flex; flex-direction: column; min-height: 0; }
   .right-panel .q-tabs { border-bottom: 1px solid var(--line); }
   .right-panel .q-tab-panels { flex: 1; min-height: 0; overflow-y: auto; }
@@ -96,6 +93,16 @@ STYLE = """
   }
 </style>
 """
+
+
+def run_indicator_text(state: UIState) -> str:
+    """Показывать состояние только при работе или отказе."""
+
+    if state.graph_loading or state.initial_population_running or state.active_run_id is not None:
+        return "Загрузка…"
+    if state.graph_load_failed or state.ui_error or state.run_status == "failed":
+        return "Ошибка"
+    return ""
 
 
 def _build_left_panel(state: UIState, open_results) -> None:
@@ -137,8 +144,7 @@ def _build_left_panel(state: UIState, open_results) -> None:
                          and not state.initial_population_running)
                 (calculate_button.enable if ready and state.active_run_id is None
                  else calculate_button.disable)()
-                busy = state.graph_loading or state.initial_population_running or state.active_run_id is not None
-                run_status.set_text("Загрузка…" if busy else "")
+                run_status.set_text(run_indicator_text(state))
 
             state.refresh_run = refresh_run
             refresh_run()

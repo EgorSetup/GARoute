@@ -7,7 +7,6 @@ import requests
 
 from config import AreaConfig, GAROUTE_AREA
 from data import osm_loader
-from interface.map_view import MapHandle, show_load_error
 
 
 def sample_graph() -> nx.MultiDiGraph:
@@ -123,13 +122,3 @@ def test_raw_relations_are_deduplicated_across_tiles(monkeypatch) -> None:
     assert len(relations) == 1
     assert relations[0]["members"][0] == {"type": "way", "ref": 123, "role": "from"}
     assert relations[0]["tags"]["restriction"] == "no_left_turn"
-
-
-def test_error_visible_in_map_status() -> None:
-    class Label:
-        text = ""
-        def set_text(self, text):
-            self.text = text
-    label = Label()
-    show_load_error(MapHandle(None, label), osm_loader.OSMLoadError("network", "нет соединения"))
-    assert label.text == "Ошибка сети: нет соединения"

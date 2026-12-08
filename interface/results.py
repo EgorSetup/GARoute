@@ -4,7 +4,6 @@ from typing import Callable
 
 from nicegui import ui
 
-from algorithm.genetic.initialization import PopulationResult
 from algorithm.genetic.evolution import RunResult
 from algorithm.evaluation.penalties import PenaltyBreakdown, calculate_complexity
 from algorithm.evaluation.fitness import (
@@ -17,33 +16,6 @@ from config import penalty_catalog
 from interface.controls import RoutePreview, UIState
 from interface.run_state import SavedRun, select_run, set_run_visibility
 from visualization.charts import cost_statistics, diversity_percentage, render_charts
-
-
-def generation_failure_detail(outcome: RunResult) -> str | None:
-    """Показать причину неполного поколения без выдачи его за результат."""
-
-    step = outcome.failed_generation
-    if step is None:
-        return None
-    reasons = ", ".join(f"{name}: {count}" for name, count in step.rejections) or "не указаны"
-    return (f"Попыток: {step.attempts}; принято {step.accepted_count}; "
-            f"причины отказов: {reasons}. Попробуйте другие параметры ГА.")
-
-
-def population_status_text(result: PopulationResult) -> str:
-    """Объяснить P0 и отказ генератора без выдачи её за эволюцию."""
-
-    reasons = ", ".join(f"{reason}: {count}" for reason, count in result.rejections[:4])
-    suffix = f" Причины отказов: {reasons}." if reasons else ""
-    if result.error is not None:
-        return (f"P0 не сформирована: {result.error}; принято {result.accepted_count}, "
-                f"попыток {result.attempts}.{suffix}")
-    count = len(result.population)
-    noun = "маршрут" if count % 10 == 1 and count % 100 != 11 else (
-        "маршрута" if count % 10 in (2, 3, 4) and count % 100 not in (12, 13, 14)
-        else "маршрутов"
-    )
-    return f"P0: {count} {noun}."
 
 
 def complexity_summary(breakdown: PenaltyBreakdown) -> tuple[str, ...]:
@@ -90,7 +62,7 @@ def build_playback_controls(state: UIState, on_refresh: Callable[[], None] | Non
 
     with ui.element("section").classes("results-section"):
         ui.label("Воспроизведение поколений").classes("panel-heading")
-        summary = ui.label("Истории поколений нет.").classes("panel-copy")
+        summary = ui.label("").classes("panel-copy")
         rendered: list[tuple[object, int] | None] = [None]
 
         def step(delta: int) -> None:
@@ -108,7 +80,7 @@ def build_playback_controls(state: UIState, on_refresh: Callable[[], None] | Non
             history = state.generation_history
             if not history:
                 state.generation_index = 0
-                summary.set_text("Истории поколений нет.")
+                summary.set_text("")
                 back_button.disable()
                 next_button.disable()
                 if rendered[0] is not None and state.show_generation_frame is not None:
@@ -143,13 +115,13 @@ def build_results_panel(state: UIState) -> None:
 
     playback_holder = ui.column().classes("w-full")
     ui.label("Результаты").classes("panel-heading")
-    overview = ui.label("Сформируйте P0 и запустите расчёт").classes("result-overview")
+    overview = ui.label("").classes("result-overview")
     metrics_line = ui.label("").classes("panel-copy")
 
     def refresh_overview() -> None:
         history = state.generation_history
         if not history:
-            overview.set_text("Сформируйте P0 и запустите расчёт")
+            overview.set_text("")
             metrics_line.set_text("")
             return
         snapshot = history[state.generation_index]
@@ -187,8 +159,6 @@ def build_results_panel(state: UIState) -> None:
                 if not breakdowns:
                     route_select.set_value(None)
                     route_select.disable()
-                    with detail:
-                        ui.label("P0 ещё не рассчитана; сложность C не показана.").classes("panel-copy")
                     return
                 route_select.enable()
                 selected = route_select.value if route_select.value in range(len(breakdowns)) else 0
@@ -248,9 +218,7 @@ def build_results_panel(state: UIState) -> None:
         run_panel.clear()
         with run_panel:
             outcome = state.latest_run
-            if state.run_status == "running":
-                ui.label("Идёт расчёт…").classes("panel-copy")
-            elif isinstance(outcome, RunResult) and outcome.status == "completed":
+            if isinstance(outcome, RunResult) and outcome.status == "completed":
                 generation_count = len(outcome.history)
                 noun = ("поколение" if generation_count % 10 == 1 and generation_count % 100 != 11
                         else "поколения" if generation_count % 10 in (2, 3, 4)
@@ -261,16 +229,6 @@ def build_results_panel(state: UIState) -> None:
                 ui.label(f"Расчёт завершён · {generation_count} {noun} · {stop_text}").classes("panel-copy")
                 if outcome.best is None:
                     ui.label("Допустимый итоговый маршрут не найден; поколения доступны для просмотра.").classes("setting-error")
-            elif isinstance(outcome, RunResult):
-                ui.label("Расчёт не завершён").classes("panel-heading")
-                ui.label(f"{outcome.stop_reason}: {outcome.error or 'нет подробностей'}").classes("setting-error")
-                detail = generation_failure_detail(outcome)
-                if detail is not None:
-                    ui.label(detail).classes("setting-error")
-                if outcome.history:
-                    ui.label(f"Сохранено полных поколений для диагностики: {len(outcome.history)}").classes("panel-copy")
-            else:
-                ui.label("Запусков пока нет").classes("panel-copy")
 
     previous_refresh = state.refresh_run
     state.refresh_run = lambda: (previous_refresh() if previous_refresh else None, render_run())
@@ -278,14 +236,12 @@ def build_results_panel(state: UIState) -> None:
     with ui.expansion("Сравнение запусков", value=False).classes("w-full"):
         with ui.element("section").classes("results-section"):
             ui.label("Карточки лучших маршрутов").classes("panel-heading")
-            ui.label("Для разных пресетов сравнивайте L/T/C при общих условиях. J имеет разные веса и не образует общего рейтинга.").classes("panel-copy")
             cards = ui.column().classes("w-full")
 
             def render_saved_runs() -> None:
                 cards.clear()
                 with cards:
                     if not state.saved_runs:
-                        ui.label("Пока нет завершённых запусков для сравнения.").classes("panel-copy")
                         return
                     names = {"fast": "Быстрый", "short": "Экономичный",
                              "easy": "Лёгкий", "custom": "Пользовательский"}
@@ -319,8 +275,6 @@ def build_results_panel(state: UIState) -> None:
                                 ui.button("Выбрать историю", on_click=lambda key=record.run_id: select_run(state, key)).props("flat dense")
                                 ui.switch("Показать в сравнении", value=record.visible,
                                           on_change=lambda e, key=record.run_id: set_run_visibility(state, key, e.value))
-                            if state.selected_run_id == record.run_id:
-                                ui.label("Выбрана история этого запуска").classes("panel-copy")
 
             state.refresh_runs = render_saved_runs
             render_saved_runs()

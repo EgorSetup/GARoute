@@ -1,10 +1,8 @@
 """Геометрия P0 и честная диагностика её генерации."""
 
-from algorithm.genetic.initialization import PopulationResult
 from algorithm.models import RoadEdge, Route
 from data.road_graph import NormalizedRoadData
 from interface.map_view import render_population, route_geometry
-from interface.results import population_status_text
 
 
 def test_route_geometry_uses_way_shape() -> None:
@@ -19,14 +17,6 @@ def test_route_geometry_uses_way_shape() -> None:
         [30.0, 60.0], [30.01, 60.02], [30.02, 60.0],
         [30.025, 60.015], [30.03, 60.0],
     ]
-
-
-def test_population_status_distinguishes_failure() -> None:
-    failed = PopulationResult((), 2, 12, (("duplicate_limit", 10),), "attempts_exhausted")
-    assert "не сформирована" in population_status_text(failed)
-    assert "duplicate_limit: 10" in population_status_text(failed)
-    ready = PopulationResult((Route(((1, 2, 0),)),), 1, 1, ())
-    assert "1 маршрут" in population_status_text(ready)
 
 
 def test_render_replaces_layers() -> None:

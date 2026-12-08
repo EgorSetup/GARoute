@@ -16,6 +16,26 @@ from interface.controls import (
     validate_scales,
 )
 from config import default_config, penalty_catalog
+from interface.layout import run_indicator_text
+
+
+def test_run_indicator_shows_only_busy_or_error() -> None:
+    state = UIState()
+    assert run_indicator_text(state) == ""
+    state.graph_loading = True
+    assert run_indicator_text(state) == "Загрузка…"
+    state.graph_loading = False
+    state.graph_load_failed = True
+    assert run_indicator_text(state) == "Ошибка"
+    state.initial_population_running = True
+    assert run_indicator_text(state) == "Загрузка…"
+    state.initial_population_running = False
+    state.graph_load_failed = False
+    state.ui_error = True
+    assert run_indicator_text(state) == "Ошибка"
+    state.ui_error = False
+    state.run_status = "failed"
+    assert run_indicator_text(state) == "Ошибка"
 
 
 def test_config_roundtrip() -> None:
