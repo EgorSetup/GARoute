@@ -34,6 +34,7 @@ class RoadData:
     raw_relations: tuple[dict, ...]
     metadata: dict
     cache_hit: bool
+    basemap_path: Path | None = None
 
 
 def _request_description(area: AreaConfig) -> dict:
@@ -52,6 +53,22 @@ def _request_description(area: AreaConfig) -> dict:
 def _cache_paths(cache_dir: Path, request: dict) -> tuple[Path, Path, Path]:
     key = sha256(json.dumps(request, sort_keys=True).encode("utf-8")).hexdigest()[:16]
     stem = cache_dir / f"drive_{key}"
+    return stem.with_suffix(".graphml"), stem.with_suffix(".relations.json"), stem.with_suffix(".metadata.json")
+
+
+def _current_paths(cache_dir: Path, request: dict) -> tuple[Path, Path, Path]:
+    """Выбрать опубликованный снимок, сохраняя поддержку прежних файлов."""
+    legacy = _cache_paths(cache_dir, request)
+    pointer = legacy[2].with_name(legacy[2].name.replace(".metadata.json", ".current.json"))
+    if not pointer.exists():
+        return legacy
+    try:
+        name = json.loads(pointer.read_text(encoding="utf-8"))["stem"]
+        if not isinstance(name, str) or not name.startswith(legacy[0].stem + "_") or Path(name).name != name:
+            raise ValueError("invalid snapshot name")
+    except (OSError, KeyError, TypeError, ValueError) as error:
+        raise OSMLoadError("format", "Указатель локального снимка OSM повреждён") from error
+    stem = cache_dir / name
     return stem.with_suffix(".graphml"), stem.with_suffix(".relations.json"), stem.with_suffix(".metadata.json")
 
 
@@ -105,11 +122,17 @@ def _read_cache(area: AreaConfig, request: dict, paths: tuple[Path, Path, Path])
                 or metadata["graph_sha256"] != _hash_file(graph_path)
                 or metadata["relations_sha256"] != _hash_file(relations_path)):
             raise ValueError("cache manifest mismatch")
+        basemap_path = graph_path.with_suffix(".basemap.svg")
+        if "basemap_sha256" in metadata and (
+            not basemap_path.exists() or metadata["basemap_sha256"] != _hash_file(basemap_path)
+        ):
+            raise ValueError("basemap manifest mismatch")
         graph = _validate_graph(ox.load_graphml(filepath=graph_path), area)
         relations = json.loads(relations_path.read_text(encoding="utf-8"))
         if not isinstance(relations, list):
             raise ValueError("invalid cached relations")
-        return RoadData(graph, tuple(relations), metadata, True)
+        return RoadData(graph, tuple(relations), metadata, True,
+                        basemap_path if "basemap_sha256" in metadata else None)
     except (OSError, KeyError, TypeError, ValueError) as error:
         raise OSMLoadError("format", "Локальный кэш OSM повреждён; требуется явное обновление") from error
 
@@ -121,7 +144,7 @@ def _load_road_network(
 
     cache_dir = Path(cache_dir)
     request = _request_description(area)
-    paths = _cache_paths(cache_dir, request)
+    paths = _current_paths(cache_dir, request)
     cached = _read_cache(area, request, paths)
     if cached is None:
         raise OSMLoadError(

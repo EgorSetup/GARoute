@@ -8,6 +8,7 @@ import requests
 import dowload_all
 from config import AreaConfig, GAROUTE_AREA
 from data import osm_loader
+from data.basemap import render_basemap
 from interface.map_view import MapHandle, show_load_error
 
 
@@ -49,12 +50,13 @@ def test_cache_metadata(monkeypatch, tmp_path) -> None:
     def graph(area):
         calls["graph"] += 1
         return sample_graph()
-    def relations(area):
+    def map_data(area):
         calls["relations"] += 1
-        return ({"type": "relation", "id": 7, "members": [],
-                 "tags": {"type": "restriction", "restriction": "no_left_turn"}},)
+        return (({"type": "relation", "id": 7, "members": [],
+                  "tags": {"type": "restriction", "restriction": "no_left_turn"}},),
+                '<svg xmlns="http://www.w3.org/2000/svg"/>')
     monkeypatch.setattr(dowload_all, "_fetch_graph", graph)
-    monkeypatch.setattr(dowload_all, "_fetch_relations", relations)
+    monkeypatch.setattr(dowload_all, "_fetch_map_data", map_data)
     dowload_all.download_all(GAROUTE_AREA, cache_dir=tmp_path)
     first = osm_loader.load_road_network(GAROUTE_AREA, cache_dir=tmp_path)
     assert first.cache_hit and first.metadata["nodes"] == 2
@@ -64,7 +66,13 @@ def test_cache_metadata(monkeypatch, tmp_path) -> None:
     assert first.metadata["fetched_at_utc"] and first.metadata["source"]
     assert first.graph.number_of_edges() == 2
     assert first.raw_relations[0]["id"] == 7
+    assert first.basemap_path is not None and first.basemap_path.exists()
     assert calls == {"graph": 1, "relations": 1}
+    dowload_all.download_all(GAROUTE_AREA, cache_dir=tmp_path)
+    updated = osm_loader.load_road_network(GAROUTE_AREA, cache_dir=tmp_path)
+    assert updated.basemap_path != first.basemap_path
+    assert first.basemap_path.exists()
+    assert calls == {"graph": 2, "relations": 2}
 
 
 def test_missing_snapshot_never_uses_network(monkeypatch, tmp_path) -> None:
@@ -108,7 +116,7 @@ def test_relation_format_error(monkeypatch) -> None:
             return Response()
     monkeypatch.setattr(dowload_all.requests, "Session", Session)
     with pytest.raises(osm_loader.OSMLoadError) as error:
-        dowload_all._fetch_relations(GAROUTE_AREA)
+        dowload_all._fetch_map_data(GAROUTE_AREA)
     assert error.value.kind == "format"
 
 
@@ -130,10 +138,20 @@ def test_raw_relations_are_deduplicated_across_tiles(monkeypatch) -> None:
         def get(self, *args, **kwargs):
             return Response()
     monkeypatch.setattr(dowload_all.requests, "Session", Session)
-    relations = dowload_all._fetch_relations(GAROUTE_AREA)
+    relations, svg = dowload_all._fetch_map_data(GAROUTE_AREA)
     assert len(relations) == 1
     assert relations[0]["members"][0] == {"type": "way", "ref": 123, "role": "from"}
     assert relations[0]["tags"]["restriction"] == "no_left_turn"
+    assert svg.startswith("<svg")
+
+
+def test_offline_basemap_contains_roads_and_labels() -> None:
+    nodes = {1: (30.35, 60.0), 2: (30.39, 60.0), 3: (30.40, 60.02)}
+    ways = {1: ((1, 2), {"highway": "residential", "name": "Тестовая улица"}),
+            2: ((2, 3), {"highway": "primary"})}
+    svg = render_basemap(GAROUTE_AREA, nodes, ways)
+    assert "Тестовая улица" in svg
+    assert "#ffffff" in svg and "<path" in svg
 
 
 def test_error_visible_in_map_status() -> None:

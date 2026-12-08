@@ -181,7 +181,9 @@ def create_map(state: UIState, *, status_label: Label, population_label: Label) 
         map_element = ui.leaflet(center=center, zoom=13).classes("map-canvas")
         # NiceGUI добавляет сетевые тайлы OSM по умолчанию. Удаляем их до отправки страницы.
         map_element.remove_layer(map_element.layers[0])
+        ui.label("© OpenStreetMap contributors").classes("map-attribution")
         markers: dict[str, object] = {}
+        base_overlays: list[object] = []
         base_layers: list[object] = []
         graph_layers: list[object] = []
         population_layers: list[object] = []
@@ -196,6 +198,8 @@ def create_map(state: UIState, *, status_label: Label, population_label: Label) 
                 layer.run_method("setStyle", {"opacity": opacity})
 
         def refresh_layers() -> None:
+            for layer in base_overlays:
+                layer.run_method("setOpacity", 1 if state.layer_visibility["map"] else 0)
             for layer in base_layers:
                 layer.run_method("setStyle", {"opacity": 1 if state.layer_visibility["map"] else 0})
             for layer in graph_layers:
@@ -407,16 +411,25 @@ def create_map(state: UIState, *, status_label: Label, population_label: Label) 
                 state.graph_loaded = True
                 state.graph_loading = False
                 state.graph_load_failed = False
-                base_layers.append(map_element.generic_layer(name="geoJSON", args=[{
-                    "type": "FeatureCollection",
-                    "features": [
-                        {"type": "Feature", "geometry": {
-                            "type": "LineString", "coordinates": edge.geometry_lonlat,
-                        }} for edge in normalized.edges.values()
-                    ],
-                }, {"style": {"color": "#adbec7", "weight": 2,
-                              "opacity": 1 if state.layer_visibility["map"] else 0,
-                              "interactive": False}}]))
+                if road_data.basemap_path is not None:
+                    base_overlays.append(map_element.image_overlay(
+                        url=f"/osm-basemap/{road_data.basemap_path.name}",
+                        bounds=[[GAROUTE_AREA.south, GAROUTE_AREA.west],
+                                [GAROUTE_AREA.north, GAROUTE_AREA.east]],
+                        options={"opacity": 1 if state.layer_visibility["map"] else 0,
+                                 "interactive": False},
+                    ))
+                else:
+                    base_layers.append(map_element.generic_layer(name="geoJSON", args=[{
+                        "type": "FeatureCollection",
+                        "features": [
+                            {"type": "Feature", "geometry": {
+                                "type": "LineString", "coordinates": edge.geometry_lonlat,
+                            }} for edge in normalized.edges.values()
+                        ],
+                    }, {"style": {"color": "#adbec7", "weight": 2,
+                                  "opacity": 1 if state.layer_visibility["map"] else 0,
+                                  "interactive": False}}]))
                 for accessible in (True, False):
                     layer = _road_geojson(normalized, graph, accessible)
                     if layer["features"]:

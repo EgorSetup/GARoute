@@ -1,10 +1,13 @@
 """Точка запуска локального интерфейса GARoute."""
 
-from nicegui import ui
+from nicegui import app, ui
 
+from data.osm_loader import DEFAULT_CACHE_DIR
 from interface.controls import UIState
 from interface.layout import build_layout
 
+DEFAULT_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+app.add_static_files("/osm-basemap", DEFAULT_CACHE_DIR)
 
 @ui.page("/")
 def index() -> None:
