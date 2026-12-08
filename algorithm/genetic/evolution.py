@@ -25,7 +25,7 @@ from algorithm.models import (
     Individual, RoadEdge, Route, RouteContext, RouteMetrics,
 )
 from config import validate_config
-from errors import recover, russian_error
+from errors import recover
 
 
 @dataclass(frozen=True, slots=True)
@@ -417,5 +417,5 @@ def run_evolution(run_input: RunInput) -> RunResult:
     return recover(
         execute, (ValueError, TypeError, KeyError, OverflowError),
         lambda error: failed("generation_failed" if history else "invalid_input",
-                       russian_error("calculation_failed"), history, best, scales),
+                       "Не удалось выполнить расчёт маршрутов", history, best, scales),
     )

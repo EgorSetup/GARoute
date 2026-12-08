@@ -18,7 +18,7 @@ from data.osm_loader import RoadData
 from data.restrictions import TurnRules, apply_access_to_graph
 from data.road_graph import NormalizedRoadData, check_reachability
 from data.traffic import SegmentCollection, assign_edge_levels
-from errors import parse_number, recover, russian_error
+from errors import parse_number, recover
 
 
 @dataclass(slots=True)
@@ -312,7 +312,7 @@ def propose_traffic_edit(state: UIState, segment_id: str, delta: int) -> ChangeP
         proposed[segment_id] = updated
     levels = recover(lambda: assign_edge_levels(coverage, proposed), (ValueError,),
                      lambda error: ChangeProposal(
-                         "traffic_edit", None, None, (russian_error("traffic_data_failed"),),
+                         "traffic_edit", None, None, ("Не удалось обновить данные пробок",),
                      ))
     if isinstance(levels, ChangeProposal):
         return levels
@@ -328,7 +328,7 @@ def reset_traffic(state: UIState) -> ChangeProposal:
         lambda: assign_edge_levels(state.traffic_segments, state.base_segment_levels),
         (ValueError,),
         lambda error: ChangeProposal(
-            "traffic_reset", None, None, (russian_error("traffic_data_failed"),),
+            "traffic_reset", None, None, ("Не удалось обновить данные пробок",),
         ),
     )
     if isinstance(levels, ChangeProposal):

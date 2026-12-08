@@ -34,7 +34,7 @@ from interface.controls import (
     UIState, apply_condition_change,
     propose_traffic_edit, reset_traffic, select_endpoint,
 )
-from errors import mark_page_error, osm_error, recover, run_worker, russian_error
+from errors import mark_page_error, osm_error, recover, run_worker
 from interface.run_state import SavedRun
 from algorithm.genetic.evolution import GenerationSnapshot
 from visualization.history_view import generation_layers
@@ -100,7 +100,7 @@ def _prepare_roads(segment_length: float):
     (normalized, graph, turn_rules,
      segments, defaults, levels) = recover(
         prepare, (ValueError,),
-        lambda error: osm_error(error, "format", russian_error("road_data_failed")),
+        lambda error: osm_error(error, "format", "Не удалось подготовить дорожные данные"),
     )
     return raw, normalized, graph, turn_rules, segments, defaults, levels
 

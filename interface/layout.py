@@ -13,7 +13,7 @@ from interface.controls import (
 from interface.map_view import MapHandle, create_map, set_map_mode
 from interface.results import build_results_panel
 from interface.run_state import apply_run_completion, start_run
-from errors import run_worker, russian_error
+from errors import run_worker
 from algorithm.genetic.evolution import RunResult, run_evolution
 from algorithm.genetic.initialization import PopulationResult
 
@@ -124,13 +124,12 @@ def _build_left_panel(state: UIState, open_results) -> None:
                     return
                 outcome = await run_worker(
                     run_evolution, handle.run_input,
-                    recover_with=lambda _: RunResult(
-                        "failed", "worker_error", (), None, None, russian_error("worker_error"),
-                    ),
+                    recover_with=lambda _: None,
                 )
                 if outcome is None:
                     outcome = RunResult(
-                        "failed", "worker_error", (), None, None, russian_error("worker_error"),
+                        "failed", "worker_error", (), None, None,
+                        "Не удалось выполнить фоновую задачу",
                     )
                 if apply_run_completion(state, handle.run_id, outcome) and outcome.status == "completed":
                     open_results()
