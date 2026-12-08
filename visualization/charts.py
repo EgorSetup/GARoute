@@ -133,6 +133,7 @@ BUILDERS = (build_convergence_chart, build_diversity_chart,
 def render_charts(history_supplier: Callable[[], Sequence[GenerationSnapshot]]) -> Callable[[], None]:
     """Вставить четыре PNG подряд; перерисовывать только при смене истории."""
     containers = []
+    displayed_key: list[tuple[int, int, int] | None] = [None]
     with ui.column().classes("w-full chart-list"):
         for title in CHART_TITLES:
             with ui.card().classes("w-full chart-placeholder"):
@@ -140,7 +141,12 @@ def render_charts(history_supplier: Callable[[], Sequence[GenerationSnapshot]]) 
                 containers.append(ui.column().classes("w-full"))
 
     def refresh() -> None:
-        history = tuple(history_supplier())
+        source = history_supplier()
+        key = (id(source), len(source), id(source[-1]) if source else 0)
+        if displayed_key[0] == key:
+            return
+        displayed_key[0] = key
+        history = tuple(source)
         for index, container in enumerate(containers):
             container.clear()
             with container:

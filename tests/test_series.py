@@ -5,9 +5,7 @@ from dataclasses import replace
 from algorithm.evaluation.fitness import resolve_preset
 from algorithm.evaluation.normalization import NormalizationScales
 from algorithm.models import RouteContext
-from interface.controls import (
-    confirm_change, propose_setting_change, request_condition_change,
-)
+from interface.controls import propose_setting_change, request_condition_change
 from interface.run_state import build_condition_key, build_run_snapshot, start_run
 from test_results import completed, prepared_state
 
@@ -68,15 +66,13 @@ def test_population_policy(route_context: RouteContext) -> None:
     assert state.base_population.population == base
 
 
-def test_incompatible_series_requires_confirmed_clear(route_context: RouteContext) -> None:
+def test_changed_conditions_preserve_cards(route_context: RouteContext) -> None:
     state = prepared_state(route_context)
     completed(state)
     assert state.series_condition_key == build_condition_key(state)
-    state.graph_version += 1  # Защита даже при обходе обычного UI-диалога.
-    handle, error = start_run(state)
-    assert handle is None and "Общие условия серии изменились" in error
-    state.graph_version -= 1
+    previous = tuple(state.saved_runs)
     request_condition_change(state, propose_setting_change(state, "population_size", 5))
-    assert state.pending_change is not None and state.saved_runs
-    confirm_change(state)
-    assert not state.saved_runs and state.series_condition_key is None
+    assert state.pending_change is None
+    assert tuple(state.saved_runs) == previous
+    assert state.series_condition_key is None
+    assert state.base_population is None

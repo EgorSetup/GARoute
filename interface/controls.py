@@ -8,7 +8,6 @@ import networkx as nx
 from nicegui import ui
 from nicegui.elements.number import Number
 
-from algorithm.evaluation.penalties import PenaltyBreakdown
 from algorithm.evaluation.normalization import NormalizationScales, validate_manual_scales
 from algorithm.models import AppConfig, ConditionKey, EasyReferences, RouteContext, ValidationReport
 from config import (
@@ -34,6 +33,7 @@ class UIState:
     routing_graph: nx.MultiDiGraph | None = None
     traffic_segments: SegmentCollection | None = None
     segment_levels: dict[str, int] = field(default_factory=dict)
+    base_segment_levels: dict[str, int] = field(default_factory=dict)
     traffic_levels: dict[tuple[object, object, object], int] = field(default_factory=dict)
     refresh_traffic: Callable[[], None] | None = None
     request_traffic_reset: Callable[[], None] | None = None
@@ -53,19 +53,17 @@ class UIState:
     base_scales: NormalizationScales | None = None
     initial_population_running: bool = False
     initial_population_preset: str | None = None
-    initial_complexities: tuple[PenaltyBreakdown, ...] = ()
-    initial_previews: tuple["RoutePreview", ...] = ()
     initial_scales: NormalizationScales | None = None
     initial_scale_error: str | None = None
     easy_references: EasyReferences | None = None
     easy_reference_error: str | None = None
-    refresh_population_results: Callable[[], None] | None = None
     refresh_normalization: Callable[[], None] | None = None
     refresh_easy: Callable[[], None] | None = None
     clear_population_layers: Callable[[], None] | None = None
     custom_weights: tuple[float, float, float] | None = None
     map_mode: str = "view"
     refresh_map_controls: Callable[[], None] | None = None
+    refresh_markers: Callable[[], None] | None = None
     reset_settings: Callable[[], None] | None = None
     create_p0: Callable[[], object] | None = None
     load_roads: Callable[[], object] | None = None
@@ -74,6 +72,11 @@ class UIState:
     generation_index: int = 0
     run_results: list[object] = field(default_factory=list)
     saved_runs: list[object] = field(default_factory=list)
+    run_store: object | None = None
+    displayed_run_id: str | None = None
+    show_saved_best: Callable[[object], None] | None = None
+    restore_population_view: Callable[[], None] | None = None
+    refresh_settings: Callable[[], None] | None = None
     generation_history: list[object] = field(default_factory=list)
     selected_run_id: str | None = None
     active_run_id: str | None = None
@@ -99,15 +102,6 @@ class PendingChange:
     value: object
     candidate: AppConfig | None
     errors: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True, slots=True)
-class RoutePreview:
-    """Доступные метры/секунды особи P0 без подстановки неизвестной скорости."""
-
-    length_m: float | None
-    time_s: float | None
-    error: str | None = None
 
 
 SubmitChange = Callable[[PendingChange, Callable[[], None], Callable[[], None]], None]
@@ -211,7 +205,13 @@ def propose_setting_change(state: UIState, key: str, value: object) -> PendingCh
         return PendingChange(key, value, None, (f"{key}: неизвестная настройка",))
 
     field_name = PERCENT_FIELDS.get(key, key)
-    candidate_ga = replace(state.config.ga, **{field_name: parsed})
+    if key == "population_size" and not 2 <= parsed <= 12:
+        return PendingChange(key, parsed, None, ("Размер популяции должен быть 2–12",))
+    updates = {field_name: parsed}
+    if key == "population_size":
+        updates["elite_count"] = min(state.config.ga.elite_count, parsed - 1)
+        updates["tournament_size"] = min(state.config.ga.tournament_size, parsed)
+    candidate_ga = replace(state.config.ga, **updates)
     candidate = replace(state.config, ga=candidate_ga)
     errors = validate_config(candidate).errors
     return PendingChange(key, parsed, candidate if not errors else None, errors)
@@ -241,15 +241,13 @@ def apply_setting_change(state: UIState, pending: PendingChange) -> bool:
         state.custom_weights = state.config.fitness.weights
     elif pending.key == "settings_reset":
         state.custom_weights = None
-    if state.refresh_population_results is not None:
-        state.refresh_population_results()
     if state.refresh_run is not None:
         state.refresh_run()
     return True
 
 
 def request_condition_change(state: UIState, change: PendingChange) -> PendingChange:
-    """Применить безопасную правку сразу либо сохранить предложение до ответа."""
+    """Применить правку сразу и обновить зависимый текущий расчёт."""
 
     if change.errors or change.candidate is None:
         return change
@@ -259,29 +257,14 @@ def request_condition_change(state: UIState, change: PendingChange) -> PendingCh
         return PendingChange(change.key, change.value, None, ("Формирование P0 ещё выполняется",))
     if state.pending_change is not None:
         return PendingChange(change.key, change.value, None, ("Есть незавершённое изменение",))
-    if change.key in ("endpoint_a", "endpoint_b"):
-        old = getattr(state, change.key)
-        if old != change.value and state.endpoint_a is not None and state.endpoint_b is not None:
-            state.pending_change = change
-            state.pending_base_config = state.config
-        else:
-            apply_setting_change(state, change)
-    elif change.key == "preset" or (change.key not in ("traffic_edit", "traffic_reset")
-                                      and change.candidate == state.config) or not (
-        state.run_results or state.generation_history or state.initial_population
-    ):
+    if change.key == "preset" or (change.key not in (
+            "traffic_edit", "traffic_reset", "endpoint_a", "endpoint_b")
+                                   and change.candidate == state.config):
         apply_setting_change(state, change)
-    elif change.key not in (
-        "population_size", "initial_length_factor", "min_waypoints", "max_waypoints",
-        "attempts_per_slot", "max_copies", "random_weight_strength",
-        "traffic_edit", "traffic_reset", "settings_reset",
-    ):
-        state.pending_change = change
-        state.pending_base_config = state.config
-        confirm_change(state)
     else:
         state.pending_change = change
         state.pending_base_config = state.config
+        confirm_change(state)
     return change
 
 
@@ -312,15 +295,15 @@ def propose_traffic_edit(state: UIState, segment_id: str, delta: int) -> Pending
 
 
 def reset_traffic(state: UIState) -> PendingChange:
-    """Подготовить сброс всех сегментов к исходному уровню 1."""
+    """Вернуть детерминированные исходные уровни сегментов."""
 
     if state.traffic_segments is None:
         return PendingChange("traffic_reset", None, None, ("Дорожные сегменты не готовы",))
     try:
-        levels = assign_edge_levels(state.traffic_segments, {})
+        levels = assign_edge_levels(state.traffic_segments, state.base_segment_levels)
     except ValueError as error:
         return PendingChange("traffic_reset", None, None, (str(error),))
-    return PendingChange("traffic_reset", ({}, levels), state.config)
+    return PendingChange("traffic_reset", (dict(state.base_segment_levels), levels), state.config)
 
 
 def select_endpoint(state: UIState, endpoint: str, node: object) -> PendingChange:
@@ -357,7 +340,7 @@ def cancel_change(state: UIState) -> None:
 
 
 def confirm_change(state: UIState) -> UIState:
-    """Атомарно применить предложение и удалить данные прежних условий."""
+    """Применить новые условия, сохранив результаты прежних запусков."""
 
     if state.active_run_id is not None:
         return state
@@ -368,37 +351,33 @@ def confirm_change(state: UIState) -> UIState:
     if not apply_setting_change(state, change):
         cancel_change(state)
         return state
-    state.run_results.clear()
-    state.saved_runs.clear()
-    state.generation_history.clear()
-    state.selected_run_id = None
+    state.displayed_run_id = None
     state.active_run_input = None
     state.active_condition_key = None
     state.series_condition_key = None
-    state.latest_run = None
     state.run_status = "idle"
     state.run_error = None
     state.ui_error = False
     state.highlighted_route_ids.clear()
-    state.generation_index = 0
-    if state.refresh_playback is not None:
-        state.refresh_playback()
-    if state.refresh_charts is not None:
-        state.refresh_charts()
+    if state.show_generation_frame is not None:
+        state.show_generation_frame(None)
+    if state.refresh_run_overlays is not None:
+        state.refresh_run_overlays()
     state.initial_population = None
-    state.base_population = None
+    if change.key in (
+        "population_size", "initial_length_factor", "min_waypoints", "max_waypoints",
+        "attempts_per_slot", "max_copies", "random_weight_strength",
+        "endpoint_a", "endpoint_b", "traffic_edit", "traffic_reset", "settings_reset",
+    ):
+        state.base_population = None
     state.base_scales = None
     state.initial_population_preset = None
-    state.initial_complexities = ()
-    state.initial_previews = ()
     state.initial_scales = None
     state.initial_scale_error = None
     state.easy_references = None
     state.easy_reference_error = None
     if state.clear_population_layers is not None:
         state.clear_population_layers()
-    elif state.refresh_population_results is not None:
-        state.refresh_population_results()
     if state.clear_population_layers is None and state.refresh_normalization is not None:
         state.refresh_normalization()
     if state.clear_population_layers is None and state.refresh_easy is not None:
@@ -736,12 +715,13 @@ def build_ga_controls(state: UIState, submit: SubmitChange) -> None:
     ga = state.config.ga
     with ui.expansion("Параметры начальной популяции", value=False).classes("w-full"):
         add_number("population_size", "Размер популяции N", ga.population_size,
-                   minimum=5, maximum=50)
+                   minimum=2, maximum=12)
         add_number("initial_length_factor", "Предел длины ×Lmin", ga.initial_length_factor,
                    minimum=1, step=0.1)
         add_number("min_waypoints", "Мин. промеж. вершин", ga.min_waypoints, minimum=1)
         add_number("max_waypoints", "Макс. промеж. вершин", ga.max_waypoints, minimum=1)
-        add_number("attempts_per_slot", "Попытки на место", ga.attempts_per_slot, minimum=1)
+        add_number("attempts_per_slot", "Попытки на место", ga.attempts_per_slot,
+                   minimum=1, maximum=2000)
         add_number("max_copies", "Максимум копий особи", ga.max_copies, minimum=1)
         add_number("random_weight_strength", "Сила случайных весов",
                    ga.random_weight_strength, minimum=0, step=0.1)

@@ -1,64 +1,123 @@
-"""Пустой каркас результатов и воспроизведения без вымышленных запусков."""
+"""Карточки запусков, ручной просмотр поколений и графики."""
 
+from dataclasses import replace
 from typing import Callable
 
-from nicegui import ui
+from nicegui import background_tasks, ui
 
-from algorithm.genetic.evolution import RunResult
-from algorithm.evaluation.penalties import PenaltyBreakdown, calculate_complexity
-from algorithm.evaluation.fitness import (
-    check_easy_constraints, evaluate_cost, resolve_preset,
-)
-from algorithm.models import EasyLimits
-from algorithm.evaluation.normalization import NormalizationScales, validate_manual_scales
-from algorithm.models import RouteMetrics
-from config import penalty_catalog
-from interface.controls import RoutePreview, UIState
-from interface.run_state import SavedRun, select_run, set_run_visibility
+from algorithm.genetic.initialization import PopulationResult
+from config import DEFAULT_FITNESS_SETTINGS, DEFAULT_GA_SETTINGS, penalty_catalog
+from data.restrictions import apply_access_to_graph
+from data.traffic import assign_edge_levels
+from interface.controls import UIState
+from interface.run_state import SavedRun, select_run
 from visualization.charts import cost_statistics, diversity_percentage, render_charts
 
 
-def complexity_summary(breakdown: PenaltyBreakdown) -> tuple[str, ...]:
-    """Сформировать объяснимый отчёт по наблюдаемой C без ложного нуля для unknown."""
+PRESET_NAMES = {"fast": "Быстрый", "short": "Экономичный",
+                "easy": "Лёгкий", "custom": "Пользовательский"}
 
-    names = {item.id: item.name for item in penalty_catalog()}
-    lines = [f"C_observed = {calculate_complexity(breakdown):.2f} балла"]
-    for line in breakdown.lines:
-        if line.confirmed:
-            sources = ", ".join(event.object_id or event.source for event in line.confirmed[:3])
-            extra = f" и ещё {len(line.confirmed) - 3}" if len(line.confirmed) > 3 else ""
-            lines.append(
-                f"{line.category} {names[line.category]}: {line.quantity:.2f} × "
-                f"{line.coefficient:g} = {line.subtotal:.2f}; источники: {sources}{extra}"
-            )
-    uncertain = breakdown.uncertain
-    if uncertain:
-        counts = ", ".join(
-            f"{line.category}: {len(line.uncertain)}" for line in breakdown.lines if line.uncertain
-        )
-        lines.append(f"Неполные/недоступные признаки ({len(uncertain)}): {counts}. "
-                     "C_observed не является полной сложностью маршрута.")
+
+def run_description(record: SavedRun) -> tuple[str, ...]:
+    """Статистика последнего поколения и параметры лучшего маршрута."""
+
+    stats = cost_statistics(record.outcome.history)[-1]
+    best = record.outcome.best
+    lines = [f"Поколений: {len(record.outcome.history)}",
+             f"Лучшая стоимость J: {best.j:.4f}" if best is not None else "Лучшая стоимость J: —",
+             f"Средняя стоимость J: {stats.mean:.4f}"]
+    if best is not None and best.metrics is not None:
+        metrics = best.metrics
+        lines.extend((f"Длина (расстояние): {metrics.length_m:.0f} м",
+                      f"Время: {metrics.time_s:.0f} с",
+                      f"Штрафные баллы: {metrics.complexity:.2f}",
+                      f"Сложность C: {metrics.complexity:.2f}"))
     return tuple(lines)
 
 
-def render_route_metrics(metrics: RoutePreview, breakdown: PenaltyBreakdown,
-                         cost: float | None, scales: NormalizationScales | None) -> tuple[str, ...]:
-    """Строки карточки P0 с единицами и явными пробелами обязательных данных."""
+def run_settings(record: SavedRun) -> tuple[str, ...]:
+    """Снимок параметров в порядке вкладки настроек."""
 
-    lines = [f"L = {metrics.length_m:.2f} м" if metrics.length_m is not None else "L недоступна"]
-    lines.append(f"T = {metrics.time_s:.2f} с" if metrics.time_s is not None else
-                 f"T недоступно: {metrics.error or 'нет данных'}")
-    lines.append(f"C_observed = {calculate_complexity(breakdown):.2f} балла")
-    if scales is not None:
-        lines.append(f"Эталоны: Tref={scales.time_s:.2f} с, "
-                     f"Lref={scales.length_m:.2f} м, Cref={scales.complexity:.2f} балла")
-    lines.append(f"J = {cost:.4f} (безразмерная стоимость; меньше — лучше)" if cost is not None
-                 else "J недоступна")
+    ga, fitness = record.config.ga, record.config.fitness
+    lines = [f"{name}: {getattr(ga, name)}" for name in DEFAULT_GA_SETTINGS]
+    for name in DEFAULT_FITNESS_SETTINGS:
+        if name == "penalties":
+            lines.extend(f"{item.name}: {value:g}"
+                         for item, value in zip(penalty_catalog(), fitness.penalties or ()))
+            continue
+        value = getattr(fitness, name)
+        if name == "preset":
+            value = PRESET_NAMES.get(value, value)
+        elif name == "normalization_mode" and value == "auto":
+            value = "A (автоматическая)"
+        lines.append(f"{name}: {value}")
     return tuple(lines)
+
+
+def _record_population(record: SavedRun) -> PopulationResult:
+    routes = record.initial_population
+    return PopulationResult(routes, len(routes), 0, ())
+
+
+def transfer_settings(state: UIState, record: SavedRun) -> bool:
+    """Вернуть настройки запуска и его P0, показав только лучший маршрут."""
+
+    if (state.active_run_id is not None or state.initial_population_running
+            or state.routing_graph is None or state.normalized_roads is None
+            or state.traffic_segments is None or not record.initial_population
+            or record.start not in state.routing_graph or record.end not in state.routing_graph):
+        return False
+    levels = dict(record.segment_levels)
+    edge_levels = assign_edge_levels(state.traffic_segments, levels)
+    graph, _ = apply_access_to_graph(state.normalized_roads, edge_levels)
+    state.config = record.config
+    state.endpoint_a, state.endpoint_b = record.start, record.end
+    state.segment_levels, state.traffic_levels, state.routing_graph = levels, edge_levels, graph
+    state.base_population = state.initial_population = _record_population(record)
+    state.base_scales = record.outcome.scales
+    state.run_status, state.ui_error = "idle", False
+    for callback in (state.refresh_settings, state.refresh_markers, state.refresh_traffic,
+                     state.refresh_run):
+        if callback is not None:
+            callback()
+    if state.show_saved_best is not None:
+        state.show_saved_best(record)
+    return True
+
+
+def restore_initial_population(state: UIState, record: SavedRun) -> bool:
+    """Повторно использовать записанную P0 при текущих остальных настройках."""
+
+    if (state.active_run_id is not None or state.initial_population_running
+            or state.routing_graph is None or state.normalized_roads is None
+            or state.traffic_segments is None or not record.initial_population
+            or record.start not in state.routing_graph or record.end not in state.routing_graph):
+        return False
+    levels = dict(record.segment_levels)
+    edge_levels = assign_edge_levels(state.traffic_segments, levels)
+    graph, _ = apply_access_to_graph(state.normalized_roads, edge_levels)
+    size = len(record.initial_population)
+    ga = replace(state.config.ga, population_size=size,
+                 elite_count=min(state.config.ga.elite_count, size - 1),
+                 tournament_size=min(state.config.ga.tournament_size, size))
+    state.config = replace(state.config, ga=ga)
+    state.endpoint_a, state.endpoint_b = record.start, record.end
+    state.segment_levels, state.traffic_levels, state.routing_graph = levels, edge_levels, graph
+    state.base_population = _record_population(record)
+    state.initial_population = None
+    state.base_scales = None
+    state.ui_error = False
+    for callback in (state.refresh_settings, state.refresh_markers, state.refresh_traffic,
+                     state.restore_population_view):
+        if callback is not None:
+            callback()
+    if state.create_p0 is not None:
+        background_tasks.create(state.create_p0(), name="restore saved P0")
+    return True
 
 
 def build_playback_controls(state: UIState, on_refresh: Callable[[], None] | None = None) -> None:
-    """Листать сохранённые поколения вручную без таймера и перерасчёта."""
+    """Листать сохранённые поколения без таймера и перерасчёта."""
 
     with ui.element("section").classes("results-section"):
         ui.label("Воспроизведение поколений").classes("panel-heading")
@@ -67,9 +126,8 @@ def build_playback_controls(state: UIState, on_refresh: Callable[[], None] | Non
 
         def step(delta: int) -> None:
             if state.generation_history:
-                state.generation_index = max(0, min(
-                    len(state.generation_history) - 1, state.generation_index + delta,
-                ))
+                state.generation_index = max(0, min(len(state.generation_history) - 1,
+                                                    state.generation_index + delta))
                 refresh()
 
         with ui.element("div").classes("playback-actions"):
@@ -92,10 +150,8 @@ def build_playback_controls(state: UIState, on_refresh: Callable[[], None] | Non
                 snapshot = history[index]
                 best = snapshot.population[snapshot.best_index]
                 best_text = f"{best.j:.4f}" if best.eligible else "нет допустимой"
-                summary.set_text(
-                    f"Поколение {index}/{len(history) - 1} · {len(snapshot.population)} особей · "
-                    f"лучшая J {best_text} · отклонено {snapshot.stats.rejected_candidates}"
-                )
+                summary.set_text(f"Поколение {index}/{len(history) - 1} · "
+                                 f"{len(snapshot.population)} особей · лучшая J {best_text}")
                 (back_button.disable if index == 0 else back_button.enable)()
                 (next_button.disable if index == len(history) - 1 else next_button.enable)()
                 key = (state.selected_run_id or id(history), index)
@@ -111,10 +167,43 @@ def build_playback_controls(state: UIState, on_refresh: Callable[[], None] | Non
 
 
 def build_results_panel(state: UIState) -> None:
-    """Сначала шаги поколений и графики, затем подробности и сравнение."""
+    """Карточки наверху, затем управление историей и четыре графика."""
 
-    playback_holder = ui.column().classes("w-full")
-    ui.label("Результаты").classes("panel-heading")
+    cards = ui.column().classes("w-full")
+
+    def show_best(record: SavedRun) -> None:
+        if select_run(state, record.run_id) and state.show_saved_best is not None:
+            state.show_saved_best(record)
+
+    def render_saved_runs() -> None:
+        cards.clear()
+        with cards:
+            for index, record in enumerate(state.saved_runs, start=1):
+                if not isinstance(record, SavedRun):
+                    continue
+                with ui.card().classes("w-full penalty-card"):
+                    ui.label(f"Запуск {index} · {PRESET_NAMES.get(record.config.fitness.preset, 'Пользовательский')}").classes("penalty-title")
+                    with ui.expansion("Описание", value=False).classes("w-full"):
+                        for line in run_description(record):
+                            ui.label(line).classes("panel-copy")
+                    with ui.row().classes("w-full"):
+                        buttons = (
+                            ui.button("Перенести настройки", on_click=lambda item=record: transfer_settings(state, item)),
+                            ui.button("Показать лучший", on_click=lambda item=record: show_best(item)),
+                            ui.button("Вернуть начальную популяцию",
+                                      on_click=lambda item=record: restore_initial_population(state, item)),
+                        )
+                        for button in buttons:
+                            button.props("flat dense")
+                            if not state.graph_loaded:
+                                button.disable()
+                    with ui.expansion("Подробнее", value=False).classes("w-full"):
+                        for line in run_settings(record):
+                            ui.label(line).classes("panel-copy")
+
+    state.refresh_runs = render_saved_runs
+    render_saved_runs()
+
     overview = ui.label("").classes("result-overview")
     metrics_line = ui.label("").classes("panel-copy")
 
@@ -126,155 +215,18 @@ def build_results_panel(state: UIState) -> None:
             return
         snapshot = history[state.generation_index]
         stats = cost_statistics((snapshot,))[0]
+        overview.set_text(f"Поколение {snapshot.generation}/{len(history) - 1} · "
+                          f"лучшая J {stats.best:.4f} · средняя J {stats.mean:.4f}"
+                          if stats.best is not None else "")
         eligible = [person for person in snapshot.population if person.eligible]
-        best_text = f"{stats.best:.4f}" if stats.best is not None else "нет допустимой"
-        overview.set_text(
-            f"Поколение {snapshot.generation}/{len(history) - 1} · "
-            f"лучшая J {best_text} · средняя J {stats.mean:.4f}"
-        )
-        route = min(eligible, key=lambda person: person.j) if eligible else None
-        length_time = (f"L {route.metrics.length_m:.0f} м · T {route.metrics.time_s:.0f} с"
-                       if route is not None and route.metrics is not None else
-                       "Допустимого маршрута пока нет")
-        metrics_line.set_text(
-            f"{length_time} · разнообразие {diversity_percentage(snapshot.population):.0f}%"
-        )
+        if eligible:
+            route = min(eligible, key=lambda person: person.j)
+            if route.metrics is not None:
+                metrics_line.set_text(f"L {route.metrics.length_m:.0f} м · "
+                                      f"T {route.metrics.time_s:.0f} с · "
+                                      f"разнообразие {diversity_percentage(snapshot.population):.0f}%")
 
-    with playback_holder:
-        build_playback_controls(state, refresh_overview)
+    build_playback_controls(state, refresh_overview)
     with ui.expansion("Графики", value=True).classes("w-full"):
         state.refresh_charts = render_charts(lambda: state.generation_history)
     refresh_overview()
-
-    with ui.expansion("P0 и штрафы", value=False).classes("w-full"):
-        with ui.element("section").classes("results-section"):
-            ui.label("Детали P0").classes("panel-heading")
-            route_select = ui.select({}, label="Маршрут P0", value=None).props("outlined dense").classes("setting-field")
-            detail = ui.column().classes("w-full")
-
-            def render_complexity() -> None:
-                detail.clear()
-                breakdowns = state.initial_complexities
-                route_select.options = {index: f"Маршрут {index + 1}" for index in range(len(breakdowns))}
-                if not breakdowns:
-                    route_select.set_value(None)
-                    route_select.disable()
-                    return
-                route_select.enable()
-                selected = route_select.value if route_select.value in range(len(breakdowns)) else 0
-                route_select.set_value(selected)
-                with detail:
-                    if selected < len(state.initial_previews):
-                        preview = state.initial_previews[selected]
-                        fitness = state.config.fitness
-                        scales = None
-                        if fitness.normalization_mode == "auto":
-                            scales = state.initial_scales
-                        elif fitness.normalization_mode == "manual":
-                            values = (fitness.time_reference_s, fitness.length_reference_m,
-                                      fitness.complexity_reference)
-                            if all(value is not None for value in values):
-                                candidate = NormalizationScales(*values)
-                                if not validate_manual_scales(candidate).errors:
-                                    scales = candidate
-                        cost = None
-                        reason = None
-                        if preview.time_s is None:
-                            reason = preview.error or "неизвестно время маршрута"
-                        elif state.easy_references is None:
-                            reason = state.easy_reference_error or "обязательные скорости области не проверены"
-                        elif scales is None:
-                            reason = state.initial_scale_error or "выберите режим и задайте эталоны"
-                        elif fitness.preset is None:
-                            reason = "выберите пресет"
-                        else:
-                            try:
-                                metrics = RouteMetrics(preview.length_m, preview.time_s,
-                                                       breakdowns[selected].total)
-                                cost = evaluate_cost(metrics, resolve_preset(fitness.preset, fitness.weights), scales)
-                            except ValueError as error:
-                                reason = str(error)
-                        for line in render_route_metrics(preview, breakdowns[selected], cost, scales):
-                            ui.label(line).classes("panel-copy")
-                        if fitness.preset == "easy" and state.easy_references is not None and preview.time_s is not None:
-                            limits = EasyLimits(fitness.easy_length_delta, fitness.easy_time_delta)
-                            report = check_easy_constraints(
-                                RouteMetrics(preview.length_m, preview.time_s, breakdowns[selected].total),
-                                state.easy_references, limits,
-                            )
-                            if not report.eligible:
-                                ui.label("Вне пределов «Лёгкого»: не может стать итоговым маршрутом").classes("setting-error")
-                        if reason is not None:
-                            ui.label(f"J недоступна: {reason}").classes("setting-error")
-                    for line in complexity_summary(breakdowns[selected])[1:]:
-                        ui.label(line).classes("panel-copy")
-
-            route_select.on_value_change(lambda _: render_complexity())
-            state.refresh_population_results = render_complexity
-            render_complexity()
-    run_panel = ui.column().classes("empty-block w-full")
-
-    def render_run() -> None:
-        run_panel.clear()
-        with run_panel:
-            outcome = state.latest_run
-            if isinstance(outcome, RunResult) and outcome.status == "completed":
-                generation_count = len(outcome.history)
-                noun = ("поколение" if generation_count % 10 == 1 and generation_count % 100 != 11
-                        else "поколения" if generation_count % 10 in (2, 3, 4)
-                        and generation_count % 100 not in (12, 13, 14) else "поколений")
-                stop_text = {"generation_limit": "лимит поколений", "stagnation": "стагнация",
-                             "no_eligible_route": "нет допустимого маршрута"}.get(
-                                 outcome.stop_reason, outcome.stop_reason)
-                ui.label(f"Расчёт завершён · {generation_count} {noun} · {stop_text}").classes("panel-copy")
-                if outcome.best is None:
-                    ui.label("Допустимый итоговый маршрут не найден; поколения доступны для просмотра.").classes("setting-error")
-
-    previous_refresh = state.refresh_run
-    state.refresh_run = lambda: (previous_refresh() if previous_refresh else None, render_run())
-    render_run()
-    with ui.expansion("Сравнение запусков", value=False).classes("w-full"):
-        with ui.element("section").classes("results-section"):
-            ui.label("Карточки лучших маршрутов").classes("panel-heading")
-            cards = ui.column().classes("w-full")
-
-            def render_saved_runs() -> None:
-                cards.clear()
-                with cards:
-                    if not state.saved_runs:
-                        return
-                    names = {"fast": "Быстрый", "short": "Экономичный",
-                             "easy": "Лёгкий", "custom": "Пользовательский"}
-                    for index, record in enumerate(state.saved_runs, start=1):
-                        if not isinstance(record, SavedRun):
-                            continue
-                        with ui.card().classes("w-full penalty-card").style(
-                            f"border-left:5px solid {record.color}"
-                        ):
-                            preset = names.get(record.config.fitness.preset, "Неизвестный")
-                            ui.label(f"Запуск {index} · {preset} · {record.run_id[:8]}").classes("penalty-title")
-                            best = record.outcome.best
-                            if best is not None and best.metrics is not None:
-                                metrics = best.metrics
-                                ui.label(f"L={metrics.length_m:.2f} м · T={metrics.time_s:.2f} с · "
-                                         f"C_observed={metrics.complexity:.2f} балла · "
-                                         f"J={best.j:.4f} (только внутри пресета)").classes("panel-copy")
-                            ui.label(f"Остановка: {record.outcome.stop_reason}; "
-                                     f"поколений: {len(record.outcome.history)}").classes("panel-copy")
-                            if record.config.fitness.weights is not None:
-                                weights = record.config.fitness.weights
-                                ui.label(f"Веса T/L/C: {weights[0]*100:g}/{weights[1]*100:g}/{weights[2]*100:g}%").classes("panel-copy")
-                            if record.outcome.scales is not None:
-                                scales = record.outcome.scales
-                                ui.label(f"Эталоны: T={scales.time_s:.2f} с, "
-                                         f"L={scales.length_m:.2f} м, C={scales.complexity:.2f}").classes("panel-copy")
-                            if record.uncertain_penalties:
-                                ui.label(f"Неподтверждённых штрафных признаков: {record.uncertain_penalties}; "
-                                         "C_observed не включает их как нули.").classes("setting-error")
-                            with ui.row().classes("items-center"):
-                                ui.button("Выбрать историю", on_click=lambda key=record.run_id: select_run(state, key)).props("flat dense")
-                                ui.switch("Показать в сравнении", value=record.visible,
-                                          on_change=lambda e, key=record.run_id: set_run_visibility(state, key, e.value))
-
-            state.refresh_runs = render_saved_runs
-            render_saved_runs()

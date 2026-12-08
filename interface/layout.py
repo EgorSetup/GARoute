@@ -8,8 +8,8 @@ from nicegui.elements.tabs import TabPanels, Tabs
 
 from interface.controls import (
     UIState, PendingChange, build_fitness_controls, build_ga_controls,
-    build_normalization_controls, build_penalty_controls, cancel_change,
-    confirm_change, propose_settings_reset, request_condition_change,
+    build_normalization_controls, build_penalty_controls,
+    propose_settings_reset, request_condition_change,
 )
 from interface.map_view import MapHandle, create_map, set_map_mode
 from interface.results import build_results_panel
@@ -184,7 +184,8 @@ def _build_left_panel(state: UIState, open_results) -> None:
             reset_button.disable()
 
             def refresh_reset() -> None:
-                if state.segment_levels and state.traffic_segments is not None:
+                if (state.segment_levels != state.base_segment_levels
+                        and state.traffic_segments is not None):
                     reset_button.enable()
                 else:
                     reset_button.disable()
@@ -194,49 +195,15 @@ def _build_left_panel(state: UIState, open_results) -> None:
 
 def _build_right_panel(state: UIState) -> tuple[Tabs, TabPanels, object]:
     with ui.element("aside").classes("side-panel right-panel"):
-        pending_ui: dict[str, object] = {}
-
         def regenerate_population() -> None:
             if (state.endpoint_a is not None and state.endpoint_b is not None
                     and state.initial_population is None and state.create_p0 is not None):
                 background_tasks.create(state.create_p0(), name="regenerate P0 after settings change")
 
-        with ui.dialog().props("persistent") as change_dialog, ui.card():
-            ui.label("Изменение условий расчёта").classes("panel-heading")
-            ui.label(
-                "Вы собираетесь изменить условия расчёта. Все результаты предыдущих "
-                "запусков будут безвозвратно удалены. Продолжить?"
-            ).classes("panel-copy")
-
-            def cancel() -> None:
-                cancel_change(state)
-                restore = pending_ui.pop("restore", None)
-                pending_ui.pop("committed", None)
-                change_dialog.close()
-                if restore:
-                    restore()
-
-            def confirm() -> None:
-                confirm_change(state)
-                regenerate_population()
-                committed = pending_ui.pop("committed", None)
-                pending_ui.pop("restore", None)
-                change_dialog.close()
-                if committed:
-                    committed()
-
-            with ui.row():
-                ui.button("Отмена", on_click=cancel).props("flat")
-                ui.button("Изменить и удалить", on_click=confirm).props("color=negative")
-
         def submit(pending: PendingChange, restore, committed) -> None:
             result = request_condition_change(state, pending)
             if result.errors:
                 restore()
-            elif state.pending_change is not None:
-                pending_ui["restore"] = restore
-                pending_ui["committed"] = committed
-                change_dialog.open()
             else:
                 committed()
                 regenerate_population()
@@ -256,6 +223,7 @@ def _build_right_panel(state: UIState) -> tuple[Tabs, TabPanels, object]:
                         build_penalty_controls(state, submit)
 
                 render_settings()
+                state.refresh_settings = render_settings
                 state.reset_settings = lambda: submit(
                     propose_settings_reset(state), lambda: None, render_settings,
                 )

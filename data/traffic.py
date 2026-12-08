@@ -4,6 +4,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from math import isfinite
 from typing import Mapping
+from zlib import crc32
 
 import networkx as nx
 from pyproj import Geod
@@ -53,6 +54,31 @@ class SegmentCollection:
     segments: tuple[VisualSegment, ...]
     issues: tuple[SegmentationIssue, ...]
     target_lengths: tuple[tuple[EdgeId, float], ...] = ()
+
+
+def modeled_default_levels(coverage: SegmentCollection, roads: NormalizedRoadData) -> dict[str, int]:
+    """Детерминированная учебная модель: зелёные участки и локальные замедления у узлов."""
+
+    graph = roads.graph
+    junctions = {
+        node for node, attrs in graph.nodes(data=True)
+        if len(set(graph.predecessors(node)) | set(graph.successors(node))) >= 3
+        or attrs.get("highway") == "traffic_signals"
+    }
+    levels: dict[str, int] = {}
+    for segment in coverage.segments:
+        near_junction = any(
+            (interval.start_m < 80 and interval.edge_id[0] in junctions)
+            or (roads.edges[interval.edge_id].length_m - interval.end_m < 80
+                and interval.edge_id[1] in junctions)
+            for interval in segment.coverage
+        )
+        if not near_junction:
+            continue
+        choice = crc32(segment.segment_id.encode("utf-8")) % 100
+        if choice < 28:
+            levels[segment.segment_id] = 4 if choice < 18 else 6 if choice < 26 else 8
+    return levels
 
 
 def _edge_order(edge_id: EdgeId) -> str:

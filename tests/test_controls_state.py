@@ -40,12 +40,18 @@ def test_run_indicator_shows_only_busy_or_error() -> None:
 
 def test_config_roundtrip() -> None:
     state = UIState()
-    pending = propose_setting_change(state, "population_size", 16)
+    pending = propose_setting_change(state, "population_size", 12)
 
     assert pending.errors == ()
     assert state.config.ga.population_size == 10  # Предложение ещё не применено.
     apply_setting_change(state, pending)
-    assert state.config.ga.population_size == 16
+    assert state.config.ga.population_size == 12
+    assert propose_setting_change(state, "population_size", 13).errors
+    two = propose_setting_change(state, "population_size", 2)
+    assert not two.errors
+    apply_setting_change(state, two)
+    assert state.config.ga.elite_count == 1
+    assert state.config.ga.tournament_size == 2
 
     probability = propose_setting_change(state, "crossover_percent", 65)
     apply_setting_change(state, probability)
@@ -64,10 +70,7 @@ def test_settings_reset_preserves_map_conditions_and_confirms_results() -> None:
     state.run_results.append(object())
 
     request_condition_change(state, propose_settings_reset(state))
-    assert state.pending_change is not None
-    assert state.config.ga.population_size == 5
-    assert state.run_results
-    confirm_change(state)
+    assert state.pending_change is None
 
     assert state.config == default_config()
     assert state.custom_weights is None
@@ -75,7 +78,7 @@ def test_settings_reset_preserves_map_conditions_and_confirms_results() -> None:
     assert state.segment_levels == {"road": 3}
     assert state.layer_visibility["map"] is False
     assert state.initial_population is None
-    assert state.run_results == []
+    assert len(state.run_results) == 1
 
 
 def test_mutation_choice() -> None:
@@ -138,15 +141,15 @@ def test_weight_rebalance_preserves_other_ratio() -> None:
     assert adjusted[1] / adjusted[2] == pytest.approx(10 / 75, abs=1e-4)
 
 
-def test_switch_preset_refreshes_p0_card_without_clearing_population() -> None:
+def test_switch_preset_refreshes_state_without_clearing_population() -> None:
     state = UIState()
     state.initial_population = object()
     refreshed = []
-    state.refresh_population_results = lambda: refreshed.append(True)
-    request_condition_change(state, propose_fitness_change(state, "preset", "fast"))
+    state.refresh_run = lambda: refreshed.append(True)
+    request_condition_change(state, propose_fitness_change(state, "preset", "short"))
     assert state.pending_change is None
     assert state.initial_population is not None
-    assert state.config.fitness.preset == "fast"
+    assert state.config.fitness.preset == "short"
     assert refreshed == [True]
 
 
@@ -174,11 +177,11 @@ def test_auto_scales_pending() -> None:
 def test_reduced_penalty_catalog() -> None:
     catalog = penalty_catalog()
     assert tuple(item.id for item in catalog) == (
-        "P02", "P03", "P05", "P06", "P08", "P10", "P11", "P12", "P13", "P14")
-    assert len({item.name for item in catalog}) == 10
+        "P02", "P03", "P10", "P11", "P12", "P13")
+    assert len({item.name for item in catalog}) == 6
     assert all(item.evidence_note for item in catalog)
-    assert catalog[4].name == "Приоритет на перекрёстке"
-    assert catalog[4].working_points == 5
+    assert catalog[2].name == "Пересечение трамвайных путей"
+    assert catalog[2].working_points == 5
 
 
 def test_penalty_change_applies_without_confirmation() -> None:

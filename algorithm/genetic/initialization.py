@@ -69,8 +69,8 @@ def route_signature(route: Route) -> tuple[EdgeId, ...]:
     return route.edges
 
 
-def minimum_valid_length(context: RouteContext) -> float | None:
-    """Найти только длину кратчайшего допустимого пути, не особь P0."""
+def _minimum_valid_route(context: RouteContext) -> Route | None:
+    """Найти эталонный путь, не добавляя его скрыто в P0."""
 
     def by_length(edge: EdgeId, attributes: Mapping[str, object]) -> float:
         try:
@@ -78,7 +78,13 @@ def minimum_valid_length(context: RouteContext) -> float | None:
         except (KeyError, TypeError, ValueError) as error:
             raise ValueError("edge length must be known in metres") from error
 
-    route = find_connector(context.start, context.end, context, Random(0), weight=by_length, complete=True)
+    return find_connector(context.start, context.end, context, Random(0), weight=by_length, complete=True)
+
+
+def minimum_valid_length(context: RouteContext) -> float | None:
+    """Найти только длину кратчайшего допустимого пути, не особь P0."""
+
+    route = _minimum_valid_route(context)
     if route is None:
         return None
     return fsum(float(context.graph[u][v][key]["length"]) for u, v, key in route.edges)
@@ -108,6 +114,8 @@ def generate_candidate(
     config: GAConfig,
     rng: Random,
     weight_strategy: WeightStrategy,
+    waypoint_pool: Sequence[Hashable] | None = None,
+    waypoint_order: Mapping[Hashable, int] | None = None,
 ) -> CandidateOutcome:
     """Соединить 1–4 случайные вершины и проверить готовую особь."""
 
@@ -115,12 +123,14 @@ def generate_candidate(
         return CandidateOutcome(None, "invalid_waypoint_range", ())
     if context.start == context.end:
         return CandidateOutcome(None, "same_endpoints", ())
-    available = [node for node in context.graph if node not in (context.start, context.end)]
+    available = (waypoint_pool if waypoint_pool is not None else
+                 [node for node in context.graph if node not in (context.start, context.end)])
     if len(available) < config.min_waypoints:
         return CandidateOutcome(None, "not_enough_waypoints", ())
 
     count = rng.randint(config.min_waypoints, min(config.max_waypoints, len(available)))
-    waypoints = tuple(rng.sample(available, count))
+    chosen = rng.sample(available, count)
+    waypoints = tuple(sorted(chosen, key=waypoint_order.__getitem__) if waypoint_order else chosen)
     targets = (context.start, *waypoints, context.end)
     edges: list[EdgeId] = []
 
@@ -166,11 +176,13 @@ def generate_initial_population(
     )):
         return PopulationResult((), 0, 0, (), "invalid_population_config")
     try:
-        minimum = minimum_valid_length(context)
+        reference_route = _minimum_valid_route(context)
     except (ValueError, TypeError, KeyError, OverflowError):
         return PopulationResult((), 0, 0, (), "invalid_reference")
-    if minimum is None:
+    if reference_route is None:
         return PopulationResult((), 0, 0, (), "reference_unavailable")
+    minimum = fsum(float(context.graph[u][v][key]["length"])
+                   for u, v, key in reference_route.edges)
     policy = InitialLengthPolicy(minimum, config.initial_length_factor)
     if not check_initial_length(minimum, policy).is_valid:
         return PopulationResult((), 0, 0, (), "invalid_reference")
@@ -179,6 +191,17 @@ def generate_initial_population(
     copies: Counter[tuple[EdgeId, ...]] = Counter()
     rejections: Counter[str] = Counter()
     attempts = 0
+    waypoint_pool = None
+    waypoint_order = None
+    if len(context.graph) > 500:
+        nodes = tuple(dict.fromkeys(edge[1] for edge in reference_route.edges[:-1]))
+        if len(nodes) >= config.min_waypoints:
+            waypoint_order = {node: index * 2 for index, node in enumerate(nodes)}
+            for index, node in enumerate(nodes):
+                for neighbor in (*context.graph.successors(node), *context.graph.predecessors(node)):
+                    if neighbor not in (context.start, context.end):
+                        waypoint_order.setdefault(neighbor, index * 2 + 1)
+            waypoint_pool = tuple(waypoint_order)
     for route in initial_routes:
         if len(accepted) >= config.population_size:
             break
@@ -215,7 +238,8 @@ def generate_initial_population(
     for _ in range(config.population_size - len(accepted)):
         for _ in range(config.attempts_per_slot):
             attempts += 1
-            candidate = generate_candidate(context, config, rng, weight_strategy)
+            candidate = generate_candidate(context, config, rng, weight_strategy,
+                                           waypoint_pool, waypoint_order)
             if candidate.route is None:
                 rejections[candidate.reason or "candidate_unavailable"] += 1
                 continue

@@ -141,7 +141,7 @@ class GAConfig:
     mutation_probability: float = 0.3
     max_generations: int = 50
     max_copies: int = 2
-    attempts_per_slot: int = 100
+    attempts_per_slot: int = 300
     tournament_size: int = 3
     initial_length_factor: float = 3.0
     min_waypoints: int = 1

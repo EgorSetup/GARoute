@@ -4,13 +4,17 @@ from nicegui import ui
 
 from interface.controls import UIState
 from interface.layout import build_layout
+from interface.run_state import RunStore
+
+
+RUN_STORE = RunStore()
 
 
 @ui.page("/")
 def index() -> None:
     """Создать отдельное состояние для открытой страницы."""
 
-    build_layout(UIState())
+    build_layout(UIState(saved_runs=list(RUN_STORE.runs), run_store=RUN_STORE))
 
 
 if __name__ in {"__main__", "__mp_main__"}:

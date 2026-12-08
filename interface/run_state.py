@@ -2,13 +2,12 @@
 
 from copy import deepcopy
 from collections import Counter
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field
 from uuid import uuid4
 
 from algorithm.genetic.evolution import RunInput, RunResult
 from algorithm.genetic.initialization import PopulationResult
 from algorithm.evaluation.fitness import TimeModel, unknown_required_speeds
-from algorithm.evaluation.penalties import PenaltyPolicy, calculate_penalties, extract_penalty_events
 from algorithm.models import AppConfig, ConditionKey, RouteContext
 from config import validate_config
 from interface.controls import UIState
@@ -35,9 +34,20 @@ class SavedRun:
     end: object
     outcome: RunResult
     color: str
-    uncertain_penalties: int = 0
-    visible: bool = True
     condition_key: ConditionKey | None = None
+    initial_population: tuple = ()
+    segment_levels: tuple[tuple[str, int], ...] = ()
+
+
+@dataclass(slots=True)
+class RunStore:
+    """До десяти запусков в памяти серверного процесса, включая перезагрузку страницы."""
+
+    runs: list[SavedRun] = field(default_factory=list)
+
+    def add(self, record: SavedRun) -> None:
+        self.runs.append(record)
+        del self.runs[:-10]
 
 
 def build_condition_key(state: UIState) -> ConditionKey:
@@ -96,8 +106,6 @@ def start_run(state: UIState) -> tuple[RunHandle | None, str | None]:
     if len(population.population) != state.config.ga.population_size:
         return None, "Размер P0 не совпадает с N"
     condition_key = build_condition_key(state)
-    if state.saved_runs and state.series_condition_key != condition_key:
-        return None, "Общие условия серии изменились; подтвердите очистку прежних результатов"
     run_input = build_run_snapshot(state)
     missing_speeds = unknown_required_speeds(
         run_input.routes, TimeModel(run_input.roads, run_input.traffic_levels),
@@ -137,6 +145,7 @@ def apply_run_completion(state: UIState, run_id: str, outcome: RunResult) -> boo
     state.latest_run = outcome
     if outcome.status == "completed":
         state.run_results.append(outcome)
+        del state.run_results[:-10]
         if isinstance(run_input, RunInput):
             append_run_result(state, run_id, run_input, outcome, condition_key)
             if state.series_condition_key is None:
@@ -165,21 +174,20 @@ def append_run_result(state: UIState, run_id: str, run_input: RunInput,
         raise ValueError("only completed runs can be compared")
     if any(run.run_id == run_id for run in state.saved_runs):
         raise ValueError("duplicate run ID")
-    uncertain = 0
-    if outcome.best is not None and run_input.config.fitness.penalties is not None:
-        breakdown = calculate_penalties(
-            extract_penalty_events(outcome.best.route, run_input.routes,
-                                   PenaltyPolicy(run_input.roads)),
-            run_input.config.fitness.penalties,
-        )
-        uncertain = len(breakdown.uncertain)
     record = SavedRun(
         run_id, run_input.config,
         run_input.routes.start, run_input.routes.end, outcome,
-        RUN_COLORS[len(state.saved_runs) % len(RUN_COLORS)], uncertain,
+        RUN_COLORS[len(state.saved_runs) % len(RUN_COLORS)],
         condition_key=condition_key,
+        initial_population=tuple(run_input.initial_population),
+        segment_levels=tuple(sorted(state.segment_levels.items())),
     )
-    state.saved_runs.append(record)
+    if isinstance(state.run_store, RunStore):
+        state.run_store.add(record)
+        state.saved_runs = list(state.run_store.runs)
+    else:
+        state.saved_runs.append(record)
+        del state.saved_runs[:-10]
     return record
 
 
@@ -206,17 +214,3 @@ def select_run(state: UIState, run_id: str) -> bool:
     if state.refresh_run is not None:
         state.refresh_run()
     return True
-
-
-def set_run_visibility(state: UIState, run_id: str, visible: bool) -> bool:
-    """Менять только слой результата нужного запуска, не его историю."""
-
-    if type(visible) is not bool:
-        return False
-    for index, record in enumerate(state.saved_runs):
-        if record.run_id == run_id:
-            state.saved_runs[index] = replace(record, visible=visible)
-            if state.refresh_run_overlays is not None:
-                state.refresh_run_overlays()
-            return True
-    return False

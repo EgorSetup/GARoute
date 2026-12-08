@@ -44,14 +44,14 @@ def test_weighted_sum_breakdown_and_unknown():
     events = PenaltyEvents((
         PenaltyEvent("P02", PRESENT, "osm:node:1", 2, "turn"),
         PenaltyEvent("P12", PRESENT, "osm:way:2", 3.5, "lanes+length"),
-        PenaltyEvent("P05", UNKNOWN, "osm:node:3", 0, "missing control"),
+        PenaltyEvent("P13", UNKNOWN, "osm:way:3", 0, "missing width"),
     ))
     breakdown = calculate_penalties(events, working_penalty_defaults())
     assert breakdown.lines[0].subtotal == 10
     assert next(line for line in breakdown.lines if line.category == "P12").subtotal == 1.75
     assert calculate_complexity(breakdown) == 11.75
     assert len(breakdown.uncertain) == 1
-    assert next(line for line in breakdown.lines if line.category == "P05").uncertain[0].status == UNKNOWN
+    assert next(line for line in breakdown.lines if line.category == "P13").uncertain[0].status == UNKNOWN
 
 
 def test_invalid_penalty_values_and_uncertain_quantity():
@@ -62,19 +62,18 @@ def test_invalid_penalty_values_and_uncertain_quantity():
         calculate_penalties(PenaltyEvents(()), (16, *defaults[1:]))
     with pytest.raises(ValueError):
         calculate_penalties(PenaltyEvents((
-            PenaltyEvent("P05", UNKNOWN, None, 1, "missing"),
+            PenaltyEvent("P13", UNKNOWN, None, 1, "missing"),
         )), defaults)
 
 
-def test_ten_categories_and_unknown_data():
+def test_six_categories_and_unknown_data():
     route, context, policy = fixture_road(
         {1: (30.0, 60.0), 2: (30.01, 60.0)},
         [(1, 2, 0, {"osmid": 11, "reversed": False, "highway": "residential"})],
     )
     result = extract_penalty_events(route, context, policy)
     assert {item.category for item in result.observations} == set(PENALTY_IDS)
-    assert len(PENALTY_IDS) == 10
-    assert observations(result, "P05", UNKNOWN)
+    assert len(PENALTY_IDS) == 6
     assert observations(result, "P12", UNKNOWN)
     assert observations(result, "P13", UNKNOWN)
     assert not result.confirmed
@@ -121,15 +120,12 @@ def test_no_double_count_and_distance_units():
                     "reversed": False, "length": 200})],
     )
     result = extract_penalty_events(route, context, policy)
-    assert len(observations(result, "P06")) == 1
-    assert len(observations(result, "P14")) == 1
+    assert not {event.category for event in result.observations} & {"P05", "P06", "P08", "P14"}
     assert sum(item.quantity for item in observations(result, "P12")) == 3
     assert sum(item.quantity for item in observations(result, "P13")) == 3
 
 
 @pytest.mark.parametrize("tag,category", [
-    ({"highway": "stop", "stop:direction": "forward"}, "P08"),
-    ({"highway": "give_way", "give_way:direction": "forward"}, "P08"),
     ({"railway": "tram_level_crossing"}, "P10"),
     ({"railway": "level_crossing"}, "P11"),
 ])
@@ -152,7 +148,6 @@ def test_bridge_not_tram_crossing_and_direction_unknown():
     result = extract_penalty_events(route, context, policy)
     assert not observations(result, "P10")
     assert observations(result, "P10", UNKNOWN)
-    assert observations(result, "P08", UNKNOWN)
 
 
 def test_removed_events_are_not_charged():
@@ -172,17 +167,6 @@ def test_pedestrian_tram_crossing_not_car_event():
         [(1, 2, 0, {"osmid": 11})], node_tags={2: {"railway": "tram_crossing"}},
     )
     assert not observations(extract_penalty_events(route, context, policy), "P10")
-
-
-def test_sign_direction_opposite_is_not_charged():
-    route, context, policy = fixture_road(
-        {1: (30.0, 60.0), 2: (30.01, 60.0)},
-        [(1, 2, 0, {"osmid": 11, "reversed": False})],
-        node_tags={2: {"highway": "stop", "stop:direction": "backward"}},
-    )
-    result = extract_penalty_events(route, context, policy)
-    assert not observations(result, "P08")
-    assert observations(result, "P08", ABSENT)
 
 
 def test_nonfinite_policy_rejected():

@@ -3,9 +3,7 @@
 import networkx as nx
 
 from data.restrictions import TurnRules
-from interface.controls import (
-    UIState, cancel_change, confirm_change, request_condition_change, select_endpoint,
-)
+from interface.controls import UIState, request_condition_change, select_endpoint
 from interface.map_view import snap_to_node
 
 
@@ -28,7 +26,7 @@ def test_endpoint_snap() -> None:
     assert snap_to_node((60.01, 30.38), state.routing_graph, "unknown") is None
 
 
-def test_endpoint_cancel() -> None:
+def test_endpoint_change_applies_without_dialog() -> None:
     state = state_with_roads()
     request_condition_change(state, select_endpoint(state, "A", 1))
     request_condition_change(state, select_endpoint(state, "B", 3))
@@ -38,13 +36,8 @@ def test_endpoint_cancel() -> None:
     state.clear_population_layers = lambda: cleared.append(True)
     change = select_endpoint(state, "B", 4)
     request_condition_change(state, change)
-    assert state.pending_change is change and state.endpoint_b == 3
-    cancel_change(state)
-    assert state.endpoint_b == 3 and len(state.run_results) == 1
-    assert state.initial_population is not None and not cleared
-    request_condition_change(state, select_endpoint(state, "B", 4))
-    confirm_change(state)
-    assert state.endpoint_b == 4 and not state.run_results
+    assert state.pending_change is None
+    assert state.endpoint_b == 4 and len(state.run_results) == 1
     assert state.initial_population is None and cleared == [True]
 
 

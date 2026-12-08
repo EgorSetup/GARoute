@@ -3,6 +3,7 @@
 import asyncio
 import json
 from dataclasses import dataclass
+from functools import lru_cache
 from math import isfinite
 from random import Random
 from typing import Sequence
@@ -16,7 +17,9 @@ from nicegui.elements.leaflet.leaflet import Leaflet
 from algorithm.genetic.initialization import (
     PopulationResult, generate_initial_population, production_weight_strategy,
 )
-from algorithm.evaluation.penalties import PenaltyPolicy, calculate_penalties, extract_penalty_events
+from algorithm.evaluation.penalties import (
+    PenaltyPolicy, calculate_complexity, calculate_penalties, extract_penalty_events,
+)
 from algorithm.evaluation.fitness import (
     TimeModel, calculate_length, calculate_travel_time, compute_easy_references,
 )
@@ -26,9 +29,9 @@ from config import GAROUTE_AREA, GAROUTE_URBAN_CONTEXT
 from data.osm_loader import OSMLoadError, load_road_network
 from data.restrictions import apply_access_to_graph, build_forbidden_turns
 from data.road_graph import NormalizedRoadData, build_road_data
-from data.traffic import assign_edge_levels, build_visual_segments
+from data.traffic import assign_edge_levels, build_visual_segments, modeled_default_levels
 from interface.controls import (
-    RoutePreview, UIState, cancel_change, confirm_change, request_condition_change,
+    UIState, request_condition_change,
     propose_traffic_edit, reset_traffic, select_endpoint,
 )
 from interface.run_state import SavedRun
@@ -38,8 +41,8 @@ from visualization.history_view import generation_layers
 
 MAP_MODES = ("view", "A", "B", "traffic")
 TRAFFIC_COLORS = (
-    "#167e91", "#4590a3", "#6ba6a4", "#8db599", "#b2bd81",
-    "#d4ba68", "#e2a44e", "#df8640", "#d66536", "#bf4b38", "#252a36",
+    "#39a94b", "#72b94a", "#a5c64c", "#d6cc38", "#e5af30",
+    "#e68c2e", "#e46428", "#d94127", "#bd332a", "#95262b", "#252a36",
 )
 
 
@@ -79,6 +82,7 @@ def snap_to_node(coords: tuple[float, float], graph: nx.MultiDiGraph, endpoint: 
     return None if best is None else best[1]
 
 
+@lru_cache(maxsize=2)
 def _prepare_roads(segment_length: float):
     """Подготовить геометрию и запреты в рабочем потоке вне UI."""
 
@@ -88,10 +92,11 @@ def _prepare_roads(segment_length: float):
         graph, access_report = apply_access_to_graph(normalized)
         turn_rules = build_forbidden_turns(normalized.raw_relations, normalized)
         segments = build_visual_segments(normalized, segment_length)
-        levels = assign_edge_levels(segments, {})
+        defaults = modeled_default_levels(segments, normalized)
+        levels = assign_edge_levels(segments, defaults)
     except ValueError as error:
         raise OSMLoadError("format", str(error)) from error
-    return raw, normalized, graph, access_report, turn_rules, segments, levels
+    return raw, normalized, graph, access_report, turn_rules, segments, defaults, levels
 
 
 def _road_geojson(roads: NormalizedRoadData, graph: nx.MultiDiGraph, accessible: bool) -> dict:
@@ -179,8 +184,7 @@ def create_map(state: UIState) -> MapHandle:
         population_layers: list[object] = []
         playback_layers: list[object] = []
         run_layers: list[object] = []
-        segment_layers: dict[str, object] = {}
-        rendered_levels: dict[str, int] = {}
+        traffic_layers: list[object] = []
 
         def set_error(failed: bool) -> None:
             state.ui_error = failed
@@ -196,10 +200,9 @@ def create_map(state: UIState) -> MapHandle:
             tile_layer.run_method("setOpacity", 1 if state.layer_visibility["map"] else 0)
             for layer in graph_layers:
                 layer.run_method("setStyle", {"opacity": 1 if state.layer_visibility["graph"] else 0})
-            for layer in segment_layers.values():
+            for layer in traffic_layers:
                 layer.run_method("setStyle", {
-                    "opacity": 0.8 if state.layer_visibility["traffic"] else 0,
-                    "weight": 7 if state.layer_visibility["traffic"] else 0,
+                    "opacity": 0.75 if state.layer_visibility["traffic"] else 0,
                 })
             for layers in (population_layers, playback_layers, run_layers):
                 set_route_visibility(layers)
@@ -207,11 +210,15 @@ def create_map(state: UIState) -> MapHandle:
         state.refresh_layers = refresh_layers
 
         def refresh_traffic() -> None:
-            for segment_id, layer in segment_layers.items():
-                level = state.segment_levels.get(segment_id, 1)
-                if level != rendered_levels[segment_id]:
-                    layer.run_method("setStyle", {"color": TRAFFIC_COLORS[level - 1]})
-                    rendered_levels[segment_id] = level
+            if traffic_layers:
+                levels = json.dumps(state.segment_levels)
+                colors = json.dumps(TRAFFIC_COLORS)
+                traffic_layers[0].run_method(
+                    ":eachLayer",
+                    "function(layer){const levels=" + levels + ";const colors=" + colors + ";"
+                    "const id=layer.feature.properties.segment_id;"
+                    "layer.setStyle({color:colors[(levels[id]||1)-1]});}",
+                )
             if state.refresh_traffic_controls is not None:
                 state.refresh_traffic_controls()
 
@@ -219,10 +226,11 @@ def create_map(state: UIState) -> MapHandle:
 
         def refresh_run_overlays() -> None:
             clear_run_layers(map_element, run_layers)
-            if state.normalized_roads is None:
+            if state.normalized_roads is None or state.displayed_run_id is None:
                 return
             for record in state.saved_runs:
-                if not isinstance(record, SavedRun) or not record.visible or record.outcome.best is None:
+                if (not isinstance(record, SavedRun) or record.run_id != state.displayed_run_id
+                        or record.outcome.best is None):
                     continue
                 feature = {"type": "Feature", "geometry": {
                     "type": "LineString",
@@ -237,6 +245,28 @@ def create_map(state: UIState) -> MapHandle:
             set_route_visibility(run_layers)
 
         state.refresh_run_overlays = refresh_run_overlays
+
+        def show_saved_best(record: SavedRun) -> None:
+            clear_run_layers(map_element, population_layers)
+            clear_run_layers(map_element, playback_layers)
+            state.displayed_run_id = record.run_id
+            refresh_run_overlays()
+
+        state.show_saved_best = show_saved_best
+
+        def restore_population_view() -> None:
+            state.displayed_run_id = None
+            clear_run_layers(map_element, playback_layers)
+            refresh_run_overlays()
+            clear_run_layers(map_element, population_layers)
+            population = state.base_population or state.initial_population
+            if isinstance(population, PopulationResult) and state.normalized_roads is not None:
+                population_layers.extend(render_population(
+                    map_element, population.population, state.normalized_roads,
+                ))
+                set_route_visibility(population_layers)
+
+        state.restore_population_view = restore_population_view
 
         def show_generation_frame(snapshot: GenerationSnapshot | None,
                                   previous: GenerationSnapshot | None = None) -> None:
@@ -257,14 +287,10 @@ def create_map(state: UIState) -> MapHandle:
             population_layers.clear()
             state.initial_population = None
             state.initial_population_preset = None
-            state.initial_complexities = ()
-            state.initial_previews = ()
             state.initial_scales = None
             state.initial_scale_error = None
             state.easy_references = None
             state.easy_reference_error = None
-            if state.refresh_population_results is not None:
-                state.refresh_population_results()
             if state.refresh_normalization is not None:
                 state.refresh_normalization()
             if state.refresh_easy is not None:
@@ -274,34 +300,17 @@ def create_map(state: UIState) -> MapHandle:
 
         state.clear_population_layers = clear_population
 
-        with ui.dialog().props("persistent") as traffic_dialog, ui.card():
-            ui.label("Изменение пробки").classes("panel-heading")
-            ui.label("Все результаты предыдущих запусков будут удалены. Продолжить?")
-
-            def cancel_traffic() -> None:
-                cancel_change(state)
-                traffic_dialog.close()
-
-            def confirm_traffic() -> None:
-                confirm_change(state)
-                traffic_dialog.close()
-
-            with ui.row():
-                ui.button("Отмена", on_click=cancel_traffic).props("flat")
-                ui.button("Изменить и удалить", on_click=confirm_traffic).props("color=negative")
-
         def submit_traffic(proposal) -> None:
             result = request_condition_change(state, proposal)
             if result.errors:
                 set_error(True)
-            elif state.pending_change is not None:
-                set_error(False)
-                traffic_dialog.open()
             else:
                 set_error(False)
+                if state.endpoint_a is not None and state.endpoint_b is not None:
+                    ui.timer(0, show_initial_population, once=True)
 
         def request_reset() -> None:
-            if state.segment_levels:
+            if state.segment_levels != state.base_segment_levels:
                 submit_traffic(reset_traffic(state))
 
         state.request_traffic_reset = request_reset
@@ -332,27 +341,8 @@ def create_map(state: UIState) -> MapHandle:
             if state.refresh_map_controls is not None:
                 state.refresh_map_controls()
 
-        with ui.dialog().props("persistent") as endpoint_dialog, ui.card():
-            ui.label("Изменение точек маршрута").classes("panel-heading")
-            ui.label("Изменение существующей пары удалит результаты. Продолжить?")
+        state.refresh_markers = lambda: (refresh_marker("A"), refresh_marker("B"))
 
-            def cancel_endpoint() -> None:
-                cancel_change(state)
-                endpoint_dialog.close()
-
-            def confirm_endpoint() -> None:
-                key = state.pending_change.key if state.pending_change is not None else None
-                confirm_change(state)
-                endpoint_dialog.close()
-                if key in ("endpoint_a", "endpoint_b"):
-                    refresh_marker("A" if key == "endpoint_a" else "B")
-                    set_map_mode(state, "view")
-                    if state.endpoint_a is not None and state.endpoint_b is not None:
-                        ui.timer(0, show_initial_population, once=True)
-
-            with ui.row():
-                ui.button("Отмена", on_click=cancel_endpoint).props("flat")
-                ui.button("Изменить и удалить", on_click=confirm_endpoint).props("color=negative")
         if not state.graph_loaded:
             async def load_area() -> None:
                 if state.active_run_id is not None or state.graph_loaded or state.graph_loading:
@@ -366,7 +356,7 @@ def create_map(state: UIState) -> MapHandle:
                     state.refresh_map_controls()
                 try:
                     (road_data, normalized, graph, access_report, turn_rules,
-                     segments, levels) = await asyncio.to_thread(
+                     segments, defaults, levels) = await asyncio.to_thread(
                         _prepare_roads, state.config.ga.segment_length_m,
                     )
                 except OSMLoadError:
@@ -382,6 +372,8 @@ def create_map(state: UIState) -> MapHandle:
                 state.routing_graph = graph
                 state.turn_rules = turn_rules
                 state.traffic_segments = segments
+                state.base_segment_levels = dict(defaults)
+                state.segment_levels = dict(defaults)
                 state.traffic_levels = levels
                 state.graph_version += 1
                 state.graph_loaded = True
@@ -397,24 +389,35 @@ def create_map(state: UIState) -> MapHandle:
                                       "opacity": 1 if state.layer_visibility["graph"] else 0,
                                       "interactive": False},
                         }]))
-                for visual in segments.segments:
-                    layer = map_element.generic_layer(name="polyline", args=[
-                        [[lat, lon] for lon, lat in visual.geometry_lonlat],
-                        {"color": TRAFFIC_COLORS[0], "weight": 7, "opacity": 0.8,
-                         "bubblingMouseEvents": True},
+                features = [{"type": "Feature", "properties": {"segment_id": visual.segment_id},
+                             "geometry": {"type": "LineString", "coordinates": visual.geometry_lonlat}}
+                            for visual in segments.segments]
+                if features:
+                    layer = map_element.generic_layer(name="geoJSON", args=[
+                        {"type": "FeatureCollection", "features": features},
+                        {"style": {"color": TRAFFIC_COLORS[0], "weight": 2, "opacity": 0.75}},
                     ])
-                    segment_layers[visual.segment_id] = layer
-                    rendered_levels[visual.segment_id] = 1
-                    for event, action in (("click", "increase"), ("contextmenu", "decrease")):
-                        callback = (
-                            "function(e) { "
-                            "emitEvent('garoute-traffic-segment', {segment_id:"
-                            f"{json.dumps(visual.segment_id)}, action:'{action}'}}); }}"
-                        )
-                        layer.run_method(":on", f"'{event}'", callback)
+                    traffic_layers.append(layer)
+                    layer.run_method(
+                        ":eachLayer",
+                        "function(segment){for(const [event,action] of "
+                        "[['click','increase'],['contextmenu','decrease']]){"
+                        "segment.on(event,function(){emitEvent('garoute-traffic-segment',"
+                        "{segment_id:segment.feature.properties.segment_id,action:action});});}}",
+                    )
+                    map_element.run_map_method(
+                        ":on", "'zoomend'",
+                        "function(){const id=" + json.dumps(layer.id) + ";"
+                        "const width=Math.max(0.8,Math.min(3,this.getZoom()-11));"
+                        "this.eachLayer(function(candidate){if(candidate.id===id)"
+                        "candidate.setStyle({weight:width});});}",
+                    )
+                    refresh_traffic()
                 refresh_layers()
                 if state.refresh_map_controls is not None:
                     state.refresh_map_controls()
+                if state.refresh_runs is not None:
+                    state.refresh_runs()
 
             state.load_roads = load_area
             ui.timer(0.1, load_area, once=True)
@@ -469,8 +472,6 @@ def create_map(state: UIState) -> MapHandle:
                 if (state.endpoint_a, state.endpoint_b, state.config) != (start, end, app_config):
                     finish()
                     return
-                breakdowns = ()
-                previews = ()
                 complexity_error = None
                 scales = None
                 scale_error = None
@@ -479,86 +480,45 @@ def create_map(state: UIState) -> MapHandle:
                 if result.error is None and app_config.fitness.penalties is not None:
                     def evaluate_p0():
                         policy = PenaltyPolicy(roads.edges)
-                        evaluated = tuple(calculate_penalties(
-                            extract_penalty_events(route, context, policy),
-                            app_config.fitness.penalties,
-                        ) for route in result.population)
                         try:
                             references = compute_easy_references(context, time_model)
                             reference_error = None
                         except (ValueError, KeyError, OverflowError) as error:
                             references = None
                             reference_error = f"L_min/T_min недоступны: {error}"
-                        route_previews = []
-                        for route in result.population:
-                            try:
-                                length = calculate_length(route, context, time_model)
-                            except (ValueError, KeyError, OverflowError) as error:
-                                route_previews.append(RoutePreview(None, None, str(error)))
-                                continue
-                            try:
-                                time = calculate_travel_time(route, context, time_model)
-                                route_previews.append(RoutePreview(length, time))
-                            except (ValueError, KeyError, OverflowError) as error:
-                                route_previews.append(RoutePreview(length, None, str(error)))
-                        previews_snapshot = tuple(route_previews)
-                        if any(item.time_s is None for item in previews_snapshot):
-                            first_error = next(item.error for item in previews_snapshot if item.time_s is None)
-                            return (evaluated, previews_snapshot, None,
-                                    f"Автоэталоны не вычислены: {first_error}",
-                                    references, reference_error)
-                        metrics = tuple(RouteMetrics(item.length_m, item.time_s, breakdown.total)
-                                        for item, breakdown in zip(previews_snapshot, evaluated))
                         try:
-                            scales_snapshot = compute_scales(metrics)
-                            return evaluated, previews_snapshot, scales_snapshot, None, references, reference_error
-                        except (ValueError, OverflowError) as error:
-                            return (evaluated, previews_snapshot, None,
-                                    f"Автоэталоны не вычислены: {error}",
-                                    references, reference_error)
+                            metrics = tuple(RouteMetrics(
+                                calculate_length(route, context, time_model),
+                                calculate_travel_time(route, context, time_model),
+                                calculate_complexity(calculate_penalties(
+                                    extract_penalty_events(route, context, policy),
+                                    app_config.fitness.penalties,
+                                )),
+                            ) for route in result.population)
+                            return compute_scales(metrics), None, references, reference_error
+                        except (ValueError, KeyError, OverflowError) as error:
+                            return None, f"Автоэталоны не вычислены: {error}", references, reference_error
                     try:
-                        breakdowns, previews, scales, scale_error, easy_refs, easy_error = await asyncio.to_thread(evaluate_p0)
+                        scales, scale_error, easy_refs, easy_error = await asyncio.to_thread(evaluate_p0)
                     except (ValueError, KeyError, OverflowError) as error:
                         complexity_error = str(error)
-                base_scales = state.base_scales
-                if base_scales is None and result is base:
-                    base_scales = scales
-                elif base_scales is None and app_config.fitness.penalties is not None:
-                    def evaluate_base_scales():
-                        policy = PenaltyPolicy(roads.edges)
-                        metrics = tuple(RouteMetrics(
-                            calculate_length(route, context, time_model),
-                            calculate_travel_time(route, context, time_model),
-                            calculate_complexity(calculate_penalties(
-                                extract_penalty_events(route, context, policy),
-                                app_config.fitness.penalties,
-                            )),
-                        ) for route in base.population)
-                        return compute_scales(metrics)
-                    try:
-                        base_scales = await asyncio.to_thread(evaluate_base_scales)
-                    except (ValueError, KeyError, OverflowError):
-                        pass
                 if (state.endpoint_a, state.endpoint_b, state.config) != (start, end, app_config):
                     finish()
                     return
                 clear_population()
                 state.initial_population = result
-                state.base_scales = base_scales
+                state.base_scales = scales
                 state.initial_population_preset = None
-                state.initial_complexities = breakdowns
-                state.initial_previews = previews
-                state.initial_scales = base_scales
+                state.initial_scales = scales
                 state.initial_scale_error = scale_error
                 state.easy_references = easy_refs
                 state.easy_reference_error = easy_error
                 if result.error is None:
                     population_layers.extend(render_population(map_element, result.population, roads))
                     set_route_visibility(population_layers)
-                if result.error is not None or complexity_error is not None:
+                if (result.error is not None or complexity_error is not None
+                        or scale_error is not None or easy_error is not None):
                     set_error(True)
-                if state.refresh_population_results is not None:
-                    state.refresh_population_results()
                 if state.refresh_normalization is not None:
                     state.refresh_normalization()
                 if state.refresh_easy is not None:
@@ -589,9 +549,6 @@ def create_map(state: UIState) -> MapHandle:
             result = request_condition_change(state, proposal)
             if result.errors:
                 set_error(True)
-            elif state.pending_change is not None:
-                set_error(False)
-                endpoint_dialog.open()
             else:
                 set_error(False)
                 refresh_marker(endpoint)

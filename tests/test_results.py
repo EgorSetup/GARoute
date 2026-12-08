@@ -8,8 +8,10 @@ from algorithm.evaluation.fitness import resolve_preset
 from algorithm.evaluation.normalization import NormalizationScales
 from algorithm.models import RouteContext
 from data.road_graph import NormalizedRoadData
+from data.traffic import SegmentCollection
 from interface.controls import UIState
-from interface.run_state import apply_run_completion, select_run, set_run_visibility, start_run
+from interface.results import restore_initial_population, transfer_settings
+from interface.run_state import RunStore, apply_run_completion, select_run, start_run
 from test_evolution import production_input
 
 
@@ -76,7 +78,6 @@ def test_run_metadata(route_context: RouteContext) -> None:
     assert (record.run_id, record.start, record.end) == (run_id, 1, 6)
     assert record.outcome.best is not None and record.outcome.best.metrics is not None
     assert record.outcome.stop_reason == "generation_limit"
-    assert record.uncertain_penalties >= 0
 
 
 def test_same_route_different_presets(route_context: RouteContext) -> None:
@@ -100,9 +101,6 @@ def test_select_own_history(route_context: RouteContext) -> None:
     assert state.generation_index == 0
     assert refreshed == [first]
     assert not select_run(state, "missing")
-    assert set_run_visibility(state, second, False)
-    assert state.saved_runs[1].visible is False and state.saved_runs[0].visible is True
-    assert not set_run_visibility(state, "missing", True)
 
 
 def test_repeated_preset_policy(route_context: RouteContext) -> None:
@@ -127,3 +125,32 @@ def test_easy_uses_same_p0_and_shared_scales(route_context: RouteContext) -> Non
     assert record.outcome.scales == state.base_scales
     assert tuple(person.route for person in record.outcome.history[0].population) == base
     assert state.base_population.population == base
+
+
+def test_last_ten_runs_survive_new_page_state(route_context: RouteContext) -> None:
+    state = prepared_state(route_context)
+    store = RunStore()
+    state.run_store = store
+    for _ in range(11):
+        completed(state)
+    reopened = UIState(saved_runs=list(store.runs), run_store=store)
+    assert len(state.saved_runs) == len(reopened.saved_runs) == 10
+    assert reopened.saved_runs == store.runs
+    assert reopened.saved_runs[-1].run_id == state.selected_run_id
+
+
+def test_saved_card_actions_restore_settings_and_p0(route_context: RouteContext) -> None:
+    state = prepared_state(route_context)
+    completed(state)
+    record = state.saved_runs[0]
+    state.traffic_segments = SegmentCollection((), ())
+    shown = []
+    state.show_saved_best = lambda run: shown.append(run.run_id)
+    switch_preset(state, "fast")
+    assert transfer_settings(state, record)
+    assert state.config == record.config and shown == [record.run_id]
+    assert state.base_population.population == record.initial_population
+    switch_preset(state, "fast")
+    assert restore_initial_population(state, record)
+    assert state.config.fitness.preset == "fast"
+    assert state.base_population.population == record.initial_population

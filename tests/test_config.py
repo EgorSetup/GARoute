@@ -15,7 +15,7 @@ def test_known_defaults() -> None:
     assert config.ga.mutation_probability == 0.3
     assert config.ga.max_generations == 50
     assert config.ga.max_copies == 2
-    assert config.ga.attempts_per_slot == 100
+    assert config.ga.attempts_per_slot == 300
     assert config.ga.tournament_size == 3
     assert config.ga.initial_length_factor == 3.0
     assert (config.ga.min_waypoints, config.ga.max_waypoints) == (1, 4)
@@ -56,18 +56,19 @@ def test_nonfinite_values() -> None:
     assert not report.ready_for_run
 
 
-def test_unresolved_not_defaulted() -> None:
+def test_fast_auto_defaults_are_ready() -> None:
     config = default_config()
     report = validate_config(config)
 
     assert config.ga.random_weight_strength == 1.0  # Q06-C VERIFY
     assert config.ga.stagnation_window == 10
-    assert config.fitness.preset is None
-    assert config.fitness.weights is None
+    assert config.fitness.preset == "fast"
+    assert config.fitness.weights == (1, 0, 0)
+    assert config.fitness.normalization_mode == "auto"
     assert config.fitness.penalties == working_penalty_defaults()
     assert config.fitness.time_reference_s is None
-    assert report.unresolved
-    assert not report.ready_for_run
+    assert report.unresolved == ()
+    assert report.ready_for_run
 
 
 def test_fixed_preset_weights_cannot_be_overridden() -> None:

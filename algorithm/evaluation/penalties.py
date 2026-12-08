@@ -12,7 +12,7 @@ from algorithm.models import EdgeId, RoadEdge, Route, RouteContext
 from config import working_penalty_maxima
 
 
-PENALTY_IDS = ("P02", "P03", "P05", "P06", "P08", "P10", "P11", "P12", "P13", "P14")
+PENALTY_IDS = ("P02", "P03", "P10", "P11", "P12", "P13")
 PRESENT, ABSENT, UNKNOWN, UNSUPPORTED = "PRESENT", "ABSENT", "UNKNOWN", "UNSUPPORTED"
 _GEOD = Geod(ellps="WGS84")
 _METRES = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*(?:m)?\s*$", re.IGNORECASE)
@@ -163,18 +163,6 @@ def _lanes(edge: RoadEdge) -> int | None:
     return None
 
 
-def _direction_status(attrs: Mapping[str, object], edge: RoadEdge, highway: str) -> str:
-    keys = (f"{highway}:direction", "direction")
-    raw = next((attrs[key] for key in keys if key in attrs), None)
-    if raw == "both":
-        return PRESENT
-    reversed_way = edge.raw_attributes.get("reversed")
-    if raw not in ("forward", "backward") or reversed_way not in (True, False):
-        return UNKNOWN
-    actual = "backward" if reversed_way is True else "forward"
-    return PRESENT if raw == actual else ABSENT
-
-
 def _at_grade(node_attrs: Mapping[str, object], incoming: RoadEdge) -> bool:
     """Явный узел пересечения не должен противоречить мосту/тоннелю дороги."""
 
@@ -246,12 +234,6 @@ def extract_penalty_events(route: Route, context: RouteContext, policy: PenaltyP
         attrs = edge.raw_attributes
         edge_object = f"{_way_id(edge)}:{edge_id!r}"
 
-        if attrs.get("junction") == "roundabout" and (
-            index == 0 or roads[index - 1].raw_attributes.get("junction") != "roundabout"
-        ):
-            add("P06", PRESENT, f"osm:roundabout:{u}:{_way_id(edge)}", 1,
-                "junction=roundabout", "один непрерывный проезд")
-
         lane_count = _lanes(edge)
         if lane_count is None:
             add("P12", UNKNOWN, edge_object, 0, "lanes:forward/backward",
@@ -269,20 +251,8 @@ def extract_penalty_events(route: Route, context: RouteContext, policy: PenaltyP
                 add("P13", PRESENT, edge_object, edge.length_m / policy.distance_unit_m,
                     "highway+width", f"ширина {width:g} м")
 
-        if attrs.get("hazard") == "school_zone" and (
-            index == 0 or roads[index - 1].raw_attributes.get("hazard") != "school_zone"
-        ):
-            add("P14", PRESENT, f"osm:school_zone:{u}:{_way_id(edge)}", 1,
-                "hazard=school_zone", "один вход в отмеченную зону")
-
         node_attrs = context.graph.nodes[v]
         node_object = f"osm:node:{v}"
-        highway = node_attrs.get("highway")
-        if highway in ("stop", "give_way"):
-            status = _direction_status(node_attrs, edge, highway)
-            add("P08", status, node_object, 1 if status == PRESENT else 0,
-                f"node.highway={highway}; direction", "направление не подтверждено" if status == UNKNOWN else "")
-
         railway = node_attrs.get("railway")
         rail_category = {"tram_level_crossing": "P10", "level_crossing": "P11"}.get(railway)
         if rail_category is not None:

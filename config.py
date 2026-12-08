@@ -1,4 +1,4 @@
-"""Стартовая конфигурация и её проверка без зависимости от UI."""
+"""Стартовая конфигурация"""
 
 from dataclasses import dataclass
 from math import isclose, isfinite
@@ -79,14 +79,10 @@ class PenaltyDefinition:
 _PENALTY_CATALOG = (
     PenaltyDefinition("P02", "Левый поворот", "Касательные разных OSM way на перекрёстке; Q04 VERIFY.", None, 5, 15),
     PenaltyDefinition("P03", "Разворот", "Поворот ≥150° на перекрёстке; Q04 VERIFY.", None, 12, 30),
-    PenaltyDefinition("P05", "Нерегулируемый перекрёсток", "Отсутствие светофора не доказывает нерегулируемость; UNKNOWN.", None, 3, 15),
-    PenaltyDefinition("P06", "Кольцевой перекрёсток", "Один непрерывный проезд junction=roundabout; Q04 VERIFY.", None, 4, 15),
-    PenaltyDefinition("P08", "Приоритет на перекрёстке", "STOP или «Уступи дорогу» с подтверждённым направлением; прежний коэффициент STOP.", None, 5, 20),
     PenaltyDefinition("P10", "Пересечение трамвайных путей", "Узел tram_level_crossing без конфликта уровня; VERIFY.", None, 5, 20),
     PenaltyDefinition("P11", "Железнодорожный переезд", "Узел railway=level_crossing без конфликта уровня.", None, 8, 25),
     PenaltyDefinition("P12", "Многополосный участок", "≥3 полос в направлении движения; за 100 м.", None, 0.5, 5),
     PenaltyDefinition("P13", "Узкая жилая улица", "Жилая дорога с шириной <3,5 м; за 100 м.", None, 2, 10),
-    PenaltyDefinition("P14", "Школьная зона", "Один непрерывный участок hazard=school_zone.", None, 5, 20),
 )
 
 
@@ -113,7 +109,7 @@ DEFAULT_GA_SETTINGS = {
     "initial_length_factor": 3.0,
     "min_waypoints": 1,
     "max_waypoints": 4,
-    "attempts_per_slot": 100,
+    "attempts_per_slot": 300,
     "max_copies": 2,
     "random_weight_strength": 1.0,  # Q06-C VERIFY
     "elite_count": 2,
@@ -129,11 +125,11 @@ DEFAULT_GA_SETTINGS = {
 
 # 5. Fitness; 6. Нормализация; 7. Штрафы.
 DEFAULT_FITNESS_SETTINGS = {
-    "preset": None,
-    "weights": None,
+    "preset": "fast",
+    "weights": PRESET_WEIGHTS["fast"],
     "easy_length_delta": EASY_DELTA_DEFAULT,
     "easy_time_delta": EASY_DELTA_DEFAULT,
-    "normalization_mode": None,
+    "normalization_mode": "auto",
     "time_reference_s": None,
     "length_reference_m": None,
     "complexity_reference": None,
