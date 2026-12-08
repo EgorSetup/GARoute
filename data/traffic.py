@@ -68,16 +68,16 @@ def modeled_default_levels(coverage: SegmentCollection, roads: NormalizedRoadDat
     levels: dict[str, int] = {}
     for segment in coverage.segments:
         near_junction = any(
-            (interval.start_m < 80 and interval.edge_id[0] in junctions)
-            or (roads.edges[interval.edge_id].length_m - interval.end_m < 80
+            (interval.start_m < 120 and interval.edge_id[0] in junctions)
+            or (roads.edges[interval.edge_id].length_m - interval.end_m < 120
                 and interval.edge_id[1] in junctions)
             for interval in segment.coverage
         )
         if not near_junction:
             continue
         choice = crc32(segment.segment_id.encode("utf-8")) % 100
-        if choice < 28:
-            levels[segment.segment_id] = 4 if choice < 18 else 6 if choice < 26 else 8
+        if choice < 65:
+            levels[segment.segment_id] = 4 if choice < 35 else 6 if choice < 58 else 8
     return levels
 
 

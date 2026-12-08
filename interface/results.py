@@ -10,7 +10,7 @@ from config import DEFAULT_FITNESS_SETTINGS, DEFAULT_GA_SETTINGS, penalty_catalo
 from data.restrictions import apply_access_to_graph
 from data.traffic import assign_edge_levels
 from interface.controls import UIState
-from interface.run_state import SavedRun, select_run
+from interface.run_state import SavedRun, delete_saved_run, select_run
 from visualization.charts import cost_statistics, diversity_percentage, render_charts
 
 
@@ -182,7 +182,11 @@ def build_results_panel(state: UIState) -> None:
                 if not isinstance(record, SavedRun):
                     continue
                 with ui.card().classes("w-full penalty-card"):
-                    ui.label(f"Запуск {index} · {PRESET_NAMES.get(record.config.fitness.preset, 'Пользовательский')}").classes("penalty-title")
+                    with ui.row().classes("w-full items-center justify-between no-wrap"):
+                        ui.label(f"Запуск {index} · {PRESET_NAMES.get(record.config.fitness.preset, 'Пользовательский')}").classes("penalty-title")
+                        ui.button("Удалить", on_click=lambda item=record: delete_saved_run(
+                            state, item.run_id,
+                        )).props("flat dense color=negative")
                     with ui.expansion("Описание", value=False).classes("w-full"):
                         for line in run_description(record):
                             ui.label(line).classes("panel-copy")

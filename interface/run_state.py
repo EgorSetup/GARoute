@@ -49,6 +49,41 @@ class RunStore:
         self.runs.append(record)
         del self.runs[:-10]
 
+    def remove(self, run_id: str) -> SavedRun | None:
+        record = next((item for item in self.runs if item.run_id == run_id), None)
+        if record is not None:
+            self.runs.remove(record)
+        return record
+
+
+def delete_saved_run(state: UIState, run_id: str) -> bool:
+    """Удалить запуск из текущей страницы и серверного хранилища."""
+
+    record = next((item for item in state.saved_runs if item.run_id == run_id), None)
+    if record is None:
+        return False
+    if isinstance(state.run_store, RunStore):
+        state.run_store.remove(run_id)
+        state.saved_runs = list(state.run_store.runs)
+    else:
+        state.saved_runs.remove(record)
+    if state.selected_run_id == run_id:
+        state.selected_run_id = None
+        state.latest_run = None
+        state.generation_history = []
+        state.generation_index = 0
+        state.run_status = "idle"
+        state.displayed_run_id = None
+        if state.show_generation_frame is not None:
+            state.show_generation_frame(None)
+        for callback in (state.refresh_playback, state.refresh_charts,
+                         state.refresh_run_overlays):
+            if callback is not None:
+                callback()
+    if state.refresh_runs is not None:
+        state.refresh_runs()
+    return True
+
 
 def build_condition_key(state: UIState) -> ConditionKey:
     """Сравнить только входные общие условия, исключив пресет и показ."""
