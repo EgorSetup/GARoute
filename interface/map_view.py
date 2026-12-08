@@ -66,7 +66,7 @@ class MapHandle:
 def show_load_error(handle: MapHandle, error: OSMLoadError) -> None:
     """Показать тип и причину сбоя загрузки без подмены его пустой картой."""
 
-    prefix = {"network": "Ошибка сети", "format": "Ошибка данных OSM", "empty": "Пустая область"}
+    prefix = {"missing": "Нет локальных дорог", "format": "Ошибка данных OSM", "empty": "Пустая область"}
     handle.status_label.set_text(f"{prefix.get(error.kind, 'Ошибка загрузки')}: {error.detail}")
 
 
@@ -179,8 +179,10 @@ def create_map(state: UIState, *, status_label: Label, population_label: Label) 
         center = ((GAROUTE_AREA.north + GAROUTE_AREA.south) / 2,
                   (GAROUTE_AREA.east + GAROUTE_AREA.west) / 2)
         map_element = ui.leaflet(center=center, zoom=13).classes("map-canvas")
-        tile_layer = map_element.layers[0]
+        # NiceGUI добавляет сетевые тайлы OSM по умолчанию. Удаляем их до отправки страницы.
+        map_element.remove_layer(map_element.layers[0])
         markers: dict[str, object] = {}
+        base_layers: list[object] = []
         graph_layers: list[object] = []
         population_layers: list[object] = []
         playback_layers: list[object] = []
@@ -194,7 +196,8 @@ def create_map(state: UIState, *, status_label: Label, population_label: Label) 
                 layer.run_method("setStyle", {"opacity": opacity})
 
         def refresh_layers() -> None:
-            tile_layer.run_method("setOpacity", 1 if state.layer_visibility["map"] else 0)
+            for layer in base_layers:
+                layer.run_method("setStyle", {"opacity": 1 if state.layer_visibility["map"] else 0})
             for layer in graph_layers:
                 layer.run_method("setStyle", {"opacity": 1 if state.layer_visibility["graph"] else 0})
             for layer in segment_layers.values():
@@ -404,6 +407,16 @@ def create_map(state: UIState, *, status_label: Label, population_label: Label) 
                 state.graph_loaded = True
                 state.graph_loading = False
                 state.graph_load_failed = False
+                base_layers.append(map_element.generic_layer(name="geoJSON", args=[{
+                    "type": "FeatureCollection",
+                    "features": [
+                        {"type": "Feature", "geometry": {
+                            "type": "LineString", "coordinates": edge.geometry_lonlat,
+                        }} for edge in normalized.edges.values()
+                    ],
+                }, {"style": {"color": "#adbec7", "weight": 2,
+                              "opacity": 1 if state.layer_visibility["map"] else 0,
+                              "interactive": False}}]))
                 for accessible in (True, False):
                     layer = _road_geojson(normalized, graph, accessible)
                     if layer["features"]:
