@@ -62,9 +62,6 @@ STYLE = """
     border: 1px solid var(--line); border-radius: 12px; overflow: hidden;
     background: #f4f7f8; }
   .map-canvas { width: 100%; height: 100%; min-height: 500px; }
-  .map-demo-status { position: absolute; z-index: 500; bottom: 25px; left: 18px;
-    max-width: 80%; padding: 8px 10px; background: white; border: 1px solid #ce3f35;
-    border-radius: 6px; font: 600 12px/1.4 system-ui, sans-serif; pointer-events: none; }
   .right-panel { padding: 0; display: flex; flex-direction: column; min-height: 0; }
   .right-panel .q-tabs { border-bottom: 1px solid var(--line); }
   .right-panel .q-tab-panels { flex: 1; min-height: 0; overflow-y: auto; }

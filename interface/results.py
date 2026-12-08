@@ -320,10 +320,6 @@ def build_results_panel(state: UIState) -> None:
             route_select.on_value_change(lambda _: render_complexity())
             state.refresh_population_results = render_complexity
             render_complexity()
-    if state.change_demo_mode:
-        ui.label("ДЕМО: искусственная история только для проверки подтверждения.").classes(
-            "setting-error"
-        )
     run_panel = ui.column().classes("empty-block w-full")
 
     def render_run() -> None:

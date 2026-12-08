@@ -55,35 +55,9 @@ def set_map_mode(state: UIState, mode: str) -> bool:
     return True
 
 
-def handle_map_click(state: UIState, coords: tuple[float, float]) -> bool:
-    """В деморежиме проверить выбор A/B; без графа обычный выбор недоступен."""
-
-    if not state.demo_mode or state.map_mode not in ("A", "B"):
-        return False
-    if state.map_mode == "A":
-        state.demo_point_a = coords
-    else:
-        state.demo_point_b = coords
-    state.demo_map_clicks += 1
-    return True
-
-
-def handle_segment_click(state: UIState, segment_id: str, action: str) -> bool:
-    """Менять только демонстрационный сегмент и только в режиме пробок."""
-
-    if not state.demo_mode or state.map_mode != "traffic" or segment_id != "demo":
-        return False
-    if action not in ("increase", "decrease"):
-        return False
-    step = 1 if action == "increase" else -1
-    state.demo_segment_level = max(1, min(11, state.demo_segment_level + step))
-    state.demo_segment_clicks += 1
-    return True
-
-
 @dataclass(slots=True)
 class MapHandle:
-    """Элементы карты, которые понадобятся при подключении дорожного графа."""
+    """Карта и строка её состояния."""
 
     element: Leaflet
     status_label: Label
@@ -295,67 +269,65 @@ def create_map(state: UIState, *, status_label: Label, population_label: Label) 
                 state.refresh_normalization()
             if state.refresh_easy is not None:
                 state.refresh_easy()
-            if not state.demo_mode:
-                population_label.set_text("P0 ещё не сформирована")
+            population_label.set_text("P0 ещё не сформирована")
             if state.refresh_run is not None:
                 state.refresh_run()
 
-        if not state.demo_mode:
-            state.clear_population_layers = clear_population
+        state.clear_population_layers = clear_population
 
-            with ui.dialog().props("persistent") as traffic_dialog, ui.card():
-                ui.label("Изменение пробки").classes("panel-heading")
-                ui.label("Все результаты предыдущих запусков будут удалены. Продолжить?")
+        with ui.dialog().props("persistent") as traffic_dialog, ui.card():
+            ui.label("Изменение пробки").classes("panel-heading")
+            ui.label("Все результаты предыдущих запусков будут удалены. Продолжить?")
 
-                def cancel_traffic() -> None:
-                    cancel_change(state)
-                    traffic_dialog.close()
-                    status_label.set_text("Изменение пробки отменено")
+            def cancel_traffic() -> None:
+                cancel_change(state)
+                traffic_dialog.close()
+                status_label.set_text("Изменение пробки отменено")
 
-                def confirm_traffic() -> None:
-                    confirm_change(state)
-                    traffic_dialog.close()
-                    status_label.set_text("Дорожные условия изменены; прежние результаты удалены")
+            def confirm_traffic() -> None:
+                confirm_change(state)
+                traffic_dialog.close()
+                status_label.set_text("Дорожные условия изменены; прежние результаты удалены")
 
-                with ui.row():
-                    ui.button("Отмена", on_click=cancel_traffic).props("flat")
-                    ui.button("Изменить и удалить", on_click=confirm_traffic).props("color=negative")
+            with ui.row():
+                ui.button("Отмена", on_click=cancel_traffic).props("flat")
+                ui.button("Изменить и удалить", on_click=confirm_traffic).props("color=negative")
 
-            def submit_traffic(proposal) -> None:
-                result = request_condition_change(state, proposal)
-                if result.errors:
-                    status_label.set_text(result.errors[0])
-                elif state.pending_change is not None:
-                    traffic_dialog.open()
-                else:
-                    status_label.set_text("Дорожные условия изменены")
+        def submit_traffic(proposal) -> None:
+            result = request_condition_change(state, proposal)
+            if result.errors:
+                status_label.set_text(result.errors[0])
+            elif state.pending_change is not None:
+                traffic_dialog.open()
+            else:
+                status_label.set_text("Дорожные условия изменены")
 
-            def request_reset() -> None:
-                if state.segment_levels:
-                    submit_traffic(reset_traffic(state))
+        def request_reset() -> None:
+            if state.segment_levels:
+                submit_traffic(reset_traffic(state))
 
-            state.request_traffic_reset = request_reset
+        state.request_traffic_reset = request_reset
 
-            def on_traffic_segment(e) -> None:
-                if state.map_mode != "traffic":
-                    return
-                segment_id = e.args.get("segment_id")
-                action = e.args.get("action")
-                if action not in ("increase", "decrease"):
-                    return
-                delta = 1 if action == "increase" else -1
-                previous = state.segment_levels.get(segment_id, 1)
-                submit_traffic(propose_traffic_edit(state, segment_id, delta))
-                if state.pending_change is None and previous != state.segment_levels.get(segment_id, 1):
-                    effective = {state.traffic_levels.get(interval.edge_id, 1)
-                                 for segment in state.traffic_segments.segments
-                                 if segment.segment_id == segment_id for interval in segment.coverage}
-                    status_label.set_text(
-                        f"Сегмент {segment_id}: уровень {state.segment_levels.get(segment_id, 1)}; "
-                        f"связанные рёбра: {', '.join(map(str, sorted(effective)))}"
-                    )
+        def on_traffic_segment(e) -> None:
+            if state.map_mode != "traffic":
+                return
+            segment_id = e.args.get("segment_id")
+            action = e.args.get("action")
+            if action not in ("increase", "decrease"):
+                return
+            delta = 1 if action == "increase" else -1
+            previous = state.segment_levels.get(segment_id, 1)
+            submit_traffic(propose_traffic_edit(state, segment_id, delta))
+            if state.pending_change is None and previous != state.segment_levels.get(segment_id, 1):
+                effective = {state.traffic_levels.get(interval.edge_id, 1)
+                             for segment in state.traffic_segments.segments
+                             if segment.segment_id == segment_id for interval in segment.coverage}
+                status_label.set_text(
+                    f"Сегмент {segment_id}: уровень {state.segment_levels.get(segment_id, 1)}; "
+                    f"связанные рёбра: {', '.join(map(str, sorted(effective)))}"
+                )
 
-            ui.on("garoute-traffic-segment", on_traffic_segment)
+        ui.on("garoute-traffic-segment", on_traffic_segment)
 
         def show_pair_status() -> None:
             if state.endpoint_a is not None and state.endpoint_b is not None:
@@ -379,32 +351,29 @@ def create_map(state: UIState, *, status_label: Label, population_label: Label) 
             if state.refresh_map_controls is not None:
                 state.refresh_map_controls()
 
-        if not state.demo_mode:
-            with ui.dialog().props("persistent") as endpoint_dialog, ui.card():
-                ui.label("Изменение точек маршрута").classes("panel-heading")
-                ui.label("Изменение существующей пары удалит результаты. Продолжить?")
+        with ui.dialog().props("persistent") as endpoint_dialog, ui.card():
+            ui.label("Изменение точек маршрута").classes("panel-heading")
+            ui.label("Изменение существующей пары удалит результаты. Продолжить?")
 
-                def cancel_endpoint() -> None:
-                    cancel_change(state)
-                    endpoint_dialog.close()
+            def cancel_endpoint() -> None:
+                cancel_change(state)
+                endpoint_dialog.close()
 
-                def confirm_endpoint() -> None:
-                    key = state.pending_change.key if state.pending_change is not None else None
-                    confirm_change(state)
-                    endpoint_dialog.close()
-                    if key in ("endpoint_a", "endpoint_b"):
-                        refresh_marker("A" if key == "endpoint_a" else "B")
-                        show_pair_status()
-                        set_map_mode(state, "view")
-                        if state.endpoint_a is not None and state.endpoint_b is not None:
-                            ui.timer(0, show_initial_population, once=True)
+            def confirm_endpoint() -> None:
+                key = state.pending_change.key if state.pending_change is not None else None
+                confirm_change(state)
+                endpoint_dialog.close()
+                if key in ("endpoint_a", "endpoint_b"):
+                    refresh_marker("A" if key == "endpoint_a" else "B")
+                    show_pair_status()
+                    set_map_mode(state, "view")
+                    if state.endpoint_a is not None and state.endpoint_b is not None:
+                        ui.timer(0, show_initial_population, once=True)
 
-                with ui.row():
-                    ui.button("Отмена", on_click=cancel_endpoint).props("flat")
-                    ui.button("Изменить и удалить", on_click=confirm_endpoint).props("color=negative")
-        if state.demo_mode:
-            status_label.set_text("ДЕМО: тестовая карта")
-        elif not state.graph_loaded:
+            with ui.row():
+                ui.button("Отмена", on_click=cancel_endpoint).props("flat")
+                ui.button("Изменить и удалить", on_click=confirm_endpoint).props("color=negative")
+        if not state.graph_loaded:
             async def load_area() -> None:
                 if state.active_run_id is not None or state.graph_loaded or state.graph_loading:
                     return
@@ -618,76 +587,35 @@ def create_map(state: UIState, *, status_label: Label, population_label: Label) 
 
             state.create_p0 = show_initial_population
 
-        if state.demo_mode:
-            segment = map_element.generic_layer(
-                name="polyline",
-                args=[[[0, -35], [0, 35]],
-                      {"color": "#ce3f35", "weight": 16, "bubblingMouseEvents": False}],
-            )
-            event_label = ui.label("Режим: просмотр · уровень 1 · событий сегмента 0")
-            event_label.classes("map-demo-status")
+        async def on_real_map(e) -> None:
+            if not state.graph_loaded or state.routing_graph is None or state.map_mode not in ("A", "B"):
+                return
+            position = e.args.get("latlng")
+            if not position:
+                return
+            coords = (float(position["lat"]), float(position["lng"]))
+            if not (GAROUTE_AREA.south <= coords[0] <= GAROUTE_AREA.north
+                    and GAROUTE_AREA.west <= coords[1] <= GAROUTE_AREA.east):
+                status_label.set_text("Выберите точку внутри загруженной области")
+                return
+            endpoint = state.map_mode
+            node = snap_to_node(coords, state.routing_graph, endpoint)
+            if node is None:
+                status_label.set_text("В области нет доступной автомобильной вершины")
+                return
+            proposal = select_endpoint(state, endpoint, node)
+            result = request_condition_change(state, proposal)
+            if result.errors:
+                status_label.set_text(result.errors[0])
+            elif state.pending_change is not None:
+                endpoint_dialog.open()
+            else:
+                refresh_marker(endpoint)
+                show_pair_status()
+                set_map_mode(state, "view")
+                if state.endpoint_a is not None and state.endpoint_b is not None:
+                    await show_initial_population()
 
-            def refresh() -> None:
-                event_label.set_text(
-                    f"Режим: {state.map_mode} · уровень {state.demo_segment_level} · "
-                    f"событий сегмента {state.demo_segment_clicks} · "
-                    f"кликов карты {state.demo_map_clicks} · "
-                    f"A={state.demo_point_a} · B={state.demo_point_b}"
-                )
-
-            def on_segment(e) -> None:
-                if handle_segment_click(state, e.args["segment_id"], e.args["action"]):
-                    refresh()
-
-            ui.on("garoute-demo-segment", on_segment)
-
-            def on_map(e) -> None:
-                position = e.args.get("latlng")
-                if position and handle_map_click(state, (position["lat"], position["lng"])):
-                    refresh()
-
-            map_element.on("map-click", on_map)
-
-            def attach_segment_events() -> None:
-                for event, action in (("click", "increase"), ("contextmenu", "decrease")):
-                    callback = (
-                        "function(e) { L.DomEvent.stop(e.originalEvent); "
-                        f"emitEvent('garoute-demo-segment', {{segment_id:'demo', action:'{action}'}}); }}"
-                    )
-                    segment.run_method(":on", f"'{event}'", callback)
-
-            map_element.on("init", attach_segment_events)
-
-        else:
-            async def on_real_map(e) -> None:
-                if not state.graph_loaded or state.routing_graph is None or state.map_mode not in ("A", "B"):
-                    return
-                position = e.args.get("latlng")
-                if not position:
-                    return
-                coords = (float(position["lat"]), float(position["lng"]))
-                if not (GAROUTE_AREA.south <= coords[0] <= GAROUTE_AREA.north
-                        and GAROUTE_AREA.west <= coords[1] <= GAROUTE_AREA.east):
-                    status_label.set_text("Выберите точку внутри загруженной области")
-                    return
-                endpoint = state.map_mode
-                node = snap_to_node(coords, state.routing_graph, endpoint)
-                if node is None:
-                    status_label.set_text("В области нет доступной автомобильной вершины")
-                    return
-                proposal = select_endpoint(state, endpoint, node)
-                result = request_condition_change(state, proposal)
-                if result.errors:
-                    status_label.set_text(result.errors[0])
-                elif state.pending_change is not None:
-                    endpoint_dialog.open()
-                else:
-                    refresh_marker(endpoint)
-                    show_pair_status()
-                    set_map_mode(state, "view")
-                    if state.endpoint_a is not None and state.endpoint_b is not None:
-                        await show_initial_population()
-
-            map_element.on("map-click", on_real_map)
+        map_element.on("map-click", on_real_map)
 
     return MapHandle(element=map_element, status_label=status_label)

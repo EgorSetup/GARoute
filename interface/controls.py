@@ -1,4 +1,4 @@
-"""Состояние интерфейса, которое позже свяжет виджеты с расчётом."""
+"""Состояние интерфейса GARoute."""
 
 from dataclasses import dataclass, field, replace
 from math import isfinite
@@ -71,12 +71,6 @@ class UIState:
     create_p0: Callable[[], object] | None = None
     load_roads: Callable[[], object] | None = None
     graph_load_failed: bool = False
-    demo_mode: bool = False
-    demo_point_a: tuple[float, float] | None = None
-    demo_point_b: tuple[float, float] | None = None
-    demo_segment_level: int = 1
-    demo_map_clicks: int = 0
-    demo_segment_clicks: int = 0
     playback: PlaybackState = field(default_factory=PlaybackState)
     run_results: list[object] = field(default_factory=list)
     saved_runs: list[object] = field(default_factory=list)
@@ -96,7 +90,6 @@ class UIState:
     highlighted_route_ids: set[str] = field(default_factory=set)
     pending_change: "PendingChange | None" = None
     pending_base_config: AppConfig | None = None
-    change_demo_mode: bool = False
 
 
 @dataclass(frozen=True, slots=True)
