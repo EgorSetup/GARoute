@@ -14,6 +14,7 @@ from algorithm.models import (
 from config import EASY_DELTA_MAX, PRESET_WEIGHTS, TRAFFIC_SPEED_FACTORS
 from data.traffic import speed_factor
 from data.road_graph import find_connector
+from errors import recover
 
 
 Weights = tuple[float, float, float]
@@ -22,10 +23,7 @@ Weights = tuple[float, float, float]
 def _finite_number(value: object) -> bool:
     if type(value) not in (int, float):
         return False
-    try:
-        return isfinite(value)
-    except OverflowError:
-        return False
+    return recover(lambda: isfinite(value), (OverflowError,), lambda _: False)
 
 
 def _valid_weights(weights: object) -> bool:

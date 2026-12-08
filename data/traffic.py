@@ -13,6 +13,7 @@ from algorithm.models import EdgeId, RoadEdge
 from config import TRAFFIC_SPEED_FACTORS
 from data.road_graph import NormalizedRoadData
 from data.restrictions import is_edge_accessible
+from errors import recover
 
 
 _GEOD = Geod(ellps="WGS84")
@@ -206,11 +207,11 @@ def build_visual_segments(
         if type(edge.length_m) not in (int, float) or not isfinite(edge.length_m) or edge.length_m <= 0:
             issues.append(SegmentationIssue(edge_id, "invalid_length"))
             continue
-        try:
-            geometry_lengths[edge_id] = _geometry_lengths(edge)
-        except ValueError as error:
-            issues.append(SegmentationIssue(edge_id, str(error)))
+        measured = recover(lambda: _geometry_lengths(edge), (ValueError,), lambda error: error)
+        if isinstance(measured, ValueError):
+            issues.append(SegmentationIssue(edge_id, str(measured)))
             continue
+        geometry_lengths[edge_id] = measured
         by_way[edge.osm_way_ids[0]].append(edge_id)
 
     segments: list[VisualSegment] = []

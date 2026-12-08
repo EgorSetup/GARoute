@@ -9,6 +9,7 @@ from typing import Callable, Hashable, Mapping, Sequence
 from algorithm.genetic.validation import validate_route
 from algorithm.models import EdgeId, EligibilityReport, GAConfig, Route, RouteContext, ValidationReport
 from data.road_graph import find_connector
+from errors import recover, raise_as
 
 
 WeightStrategy = Callable[[EdgeId, Mapping[str, object], Random], float]
@@ -21,10 +22,10 @@ def production_weight_strategy(strength: float) -> WeightStrategy:
         raise ValueError("random weight strength must be positive and finite")
 
     def weight(edge: EdgeId, attributes: Mapping[str, object], rng: Random) -> float:
-        try:
-            length = float(attributes["length"])
-        except (KeyError, TypeError, ValueError) as error:
-            raise ValueError("edge length must be known in metres") from error
+        length = recover(
+            lambda: float(attributes["length"]), (KeyError, TypeError, ValueError),
+            lambda error: raise_as(error, ValueError, "Длина ребра должна быть задана в метрах"),
+        )
         if not isfinite(length) or length <= 0:
             raise ValueError("edge length must be positive and finite")
         result = length * 2 ** rng.uniform(-strength, strength)
@@ -73,10 +74,10 @@ def _minimum_valid_route(context: RouteContext) -> Route | None:
     """Найти эталонный путь, не добавляя его скрыто в P0."""
 
     def by_length(edge: EdgeId, attributes: Mapping[str, object]) -> float:
-        try:
-            return float(attributes["length"])
-        except (KeyError, TypeError, ValueError) as error:
-            raise ValueError("edge length must be known in metres") from error
+        return recover(
+            lambda: float(attributes["length"]), (KeyError, TypeError, ValueError),
+            lambda error: raise_as(error, ValueError, "Длина ребра должна быть задана в метрах"),
+        )
 
     return find_connector(context.start, context.end, context, Random(0), weight=by_length, complete=True)
 
@@ -175,9 +176,11 @@ def generate_initial_population(
         config.population_size, config.max_copies, config.attempts_per_slot,
     )):
         return PopulationResult((), 0, 0, (), "invalid_population_config")
-    try:
-        reference_route = _minimum_valid_route(context)
-    except (ValueError, TypeError, KeyError, OverflowError):
+    reference_route = recover(
+        lambda: _minimum_valid_route(context),
+        (ValueError, TypeError, KeyError, OverflowError), lambda _: None,
+    )
+    if reference_route is None:
         return PopulationResult((), 0, 0, (), "invalid_reference")
     if reference_route is None:
         return PopulationResult((), 0, 0, (), "reference_unavailable")
@@ -209,18 +212,22 @@ def generate_initial_population(
         if not report.valid:
             rejections["invalid_base_route"] += 1
             continue
-        try:
-            length = fsum(float(context.graph[u][v][key]["length"]) for u, v, key in route.edges)
-        except (KeyError, TypeError, ValueError, OverflowError):
+        length = recover(
+            lambda: fsum(float(context.graph[u][v][key]["length"]) for u, v, key in route.edges),
+            (KeyError, TypeError, ValueError, OverflowError), lambda _: None,
+        )
+        if length is None:
             rejections["invalid_base_length"] += 1
             continue
         if not check_initial_length(length, policy).is_valid:
             rejections["base_length_limit"] += 1
             continue
         if eligible is not None:
-            try:
-                eligibility = eligible(route)
-            except (ValueError, TypeError, ArithmeticError, KeyError):
+            eligibility = recover(
+                lambda: eligible(route),
+                (ValueError, TypeError, ArithmeticError, KeyError), lambda _: None,
+            )
+            if eligibility is None:
                 rejections["base_eligibility_error"] += 1
                 continue
             if not isinstance(eligibility, EligibilityReport):
@@ -244,9 +251,11 @@ def generate_initial_population(
                 rejections[candidate.reason or "candidate_unavailable"] += 1
                 continue
             route = candidate.route
-            try:
-                length = fsum(float(context.graph[u][v][key]["length"]) for u, v, key in route.edges)
-            except (KeyError, TypeError, ValueError, OverflowError):
+            length = recover(
+                lambda: fsum(float(context.graph[u][v][key]["length"]) for u, v, key in route.edges),
+                (KeyError, TypeError, ValueError, OverflowError), lambda _: None,
+            )
+            if length is None:
                 rejections["invalid_route_length"] += 1
                 continue
             length_report = check_initial_length(length, policy)
@@ -254,9 +263,11 @@ def generate_initial_population(
                 rejections["length_limit"] += 1
                 continue
             if eligible is not None:
-                try:
-                    eligibility = eligible(route)
-                except (ValueError, TypeError, ArithmeticError, KeyError):
+                eligibility = recover(
+                    lambda: eligible(route),
+                    (ValueError, TypeError, ArithmeticError, KeyError), lambda _: None,
+                )
+                if eligibility is None:
                     rejections["eligibility_error"] += 1
                     continue
                 if not isinstance(eligibility, EligibilityReport):

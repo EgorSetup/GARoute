@@ -5,6 +5,7 @@ from math import fsum, isfinite
 from typing import Sequence
 
 from algorithm.models import RouteMetrics, ValidationReport
+from errors import recover
 
 
 @dataclass(frozen=True, slots=True)
@@ -19,10 +20,7 @@ class NormalizationScales:
 def _finite_number(value: object) -> bool:
     if type(value) not in (int, float):
         return False
-    try:
-        return isfinite(value)
-    except OverflowError:
-        return False
+    return recover(lambda: isfinite(value), (OverflowError,), lambda _: False)
 
 
 def validate_manual_scales(scales: NormalizationScales) -> ValidationReport:

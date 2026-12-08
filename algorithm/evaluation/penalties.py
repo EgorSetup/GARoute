@@ -9,6 +9,7 @@ from pyproj import Geod
 
 from algorithm.genetic.validation import validate_route
 from algorithm.models import EdgeId, RoadEdge, Route, RouteContext
+from errors import parse_number
 from config import working_penalty_maxima
 
 
@@ -130,16 +131,17 @@ def _way_id(edge: RoadEdge) -> str:
 
 def _number(value: object) -> float | None:
     if type(value) in (int, float):
-        try:
-            parsed = float(value)
-        except OverflowError:
+        parsed = parse_number(value)
+        if parsed is None:
             return None
     elif isinstance(value, str):
         match = _METRES.fullmatch(value)
         if match is None:
             return None
-        parsed = float(match.group(1))
+        parsed = parse_number(match.group(1))
     else:
+        return None
+    if parsed is None:
         return None
     return parsed if isfinite(parsed) and parsed > 0 else None
 

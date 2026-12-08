@@ -34,7 +34,7 @@ from interface.controls import (
     UIState, request_condition_change,
     propose_traffic_edit, reset_traffic, select_endpoint,
 )
-from interface.errors import mark_page_error, run_worker
+from errors import mark_page_error, osm_error, recover, run_worker, russian_detail
 from interface.run_state import SavedRun
 from algorithm.genetic.evolution import GenerationSnapshot
 from visualization.history_view import generation_layers
@@ -88,15 +88,19 @@ def _prepare_roads(segment_length: float):
     """Подготовить геометрию и запреты в рабочем потоке вне UI."""
 
     raw = load_road_network(GAROUTE_AREA)
-    try:
+    def prepare():
         normalized = build_road_data(raw, urban_context=GAROUTE_URBAN_CONTEXT)
         graph, access_report = apply_access_to_graph(normalized)
         turn_rules = build_forbidden_turns(normalized.raw_relations, normalized)
         segments = build_visual_segments(normalized, segment_length)
         defaults = modeled_default_levels(segments, normalized)
         levels = assign_edge_levels(segments, defaults)
-    except ValueError as error:
-        raise OSMLoadError("format", str(error)) from error
+        return normalized, graph, access_report, turn_rules, segments, defaults, levels
+
+    (normalized, graph, access_report, turn_rules,
+     segments, defaults, levels) = recover(
+        prepare, (ValueError,), lambda error: osm_error(error, "format", russian_detail(error)),
+    )
     return raw, normalized, graph, access_report, turn_rules, segments, defaults, levels
 
 
@@ -377,7 +381,7 @@ def create_map(state: UIState) -> MapHandle:
                         state.refresh_map_controls()
                 prepared = await run_worker(
                     _prepare_roads, state.config.ga.segment_length_m,
-                    recover=load_failed, expected=(OSMLoadError,),
+                    recover_with=load_failed, expected=(OSMLoadError,),
                 )
                 if prepared is None:
                     return
@@ -470,7 +474,7 @@ def create_map(state: UIState) -> MapHandle:
                     base = await run_worker(
                         generate_initial_population, context, config, Random(),
                         production_weight_strategy(config.random_weight_strength),
-                        recover=lambda _: None, expected=(ValueError, OverflowError),
+                        recover_with=lambda _: None, expected=(ValueError, OverflowError),
                     )
                     if base is None:
                         set_error(True)
@@ -495,13 +499,13 @@ def create_map(state: UIState) -> MapHandle:
                 if result.error is None and app_config.fitness.penalties is not None:
                     def evaluate_p0():
                         policy = PenaltyPolicy(roads.edges)
-                        try:
-                            references = compute_easy_references(context, time_model)
-                            reference_error = None
-                        except (ValueError, KeyError, OverflowError) as error:
-                            references = None
-                            reference_error = f"L_min/T_min недоступны: {error}"
-                        try:
+                        references = recover(
+                            lambda: compute_easy_references(context, time_model),
+                            (ValueError, KeyError, OverflowError), lambda _: None,
+                        )
+                        reference_error = None if references is not None else "Не удалось вычислить эталон длины и времени"
+
+                        def evaluate_metrics():
                             metrics = tuple(RouteMetrics(
                                 calculate_length(route, context, time_model),
                                 calculate_travel_time(route, context, time_model),
@@ -510,9 +514,13 @@ def create_map(state: UIState) -> MapHandle:
                                     app_config.fitness.penalties,
                                 )),
                             ) for route in result.population)
-                            return compute_scales(metrics), None, references, reference_error
-                        except (ValueError, KeyError, OverflowError) as error:
-                            return None, f"Автоэталоны не вычислены: {error}", references, reference_error
+                            return compute_scales(metrics)
+
+                        scales = recover(
+                            evaluate_metrics, (ValueError, KeyError, OverflowError), lambda _: None,
+                        )
+                        scale_error = None if scales is not None else "Не удалось вычислить автоэталоны"
+                        return scales, scale_error, references, reference_error
                     scales, scale_error, easy_refs, easy_error = await asyncio.to_thread(evaluate_p0)
                 if (state.endpoint_a, state.endpoint_b, state.config) != (start, end, app_config):
                     finish()

@@ -25,6 +25,7 @@ from algorithm.models import (
     Individual, RoadEdge, Route, RouteContext, RouteMetrics, RouteValidationReport,
 )
 from config import validate_config
+from errors import recover, russian_error
 
 
 @dataclass(frozen=True, slots=True)
@@ -262,9 +263,10 @@ def build_next_generation(
                 rejected["duplicate_limit"] += 1
                 events.append(GenerationEvent("admission", parents, accepted=False, reasons=("duplicate_limit",)))
                 continue
-            try:
-                evaluated = evaluate(candidate)
-            except (ValueError, TypeError, ArithmeticError):
+            evaluated = recover(
+                lambda: evaluate(candidate), (ValueError, TypeError, ArithmeticError), lambda _: None,
+            )
+            if evaluated is None:
                 rejected["evaluation_error"] += 1
                 events.append(GenerationEvent("admission", parents, accepted=False, reasons=("evaluation_error",)))
                 continue
@@ -281,10 +283,11 @@ def build_next_generation(
                 if evaluated.metrics is None:
                     eligibility = EligibilityReport(False, ("missing_metrics",))
                 else:
-                    try:
-                        eligibility = run_context.eligible(evaluated.metrics)
-                    except (ValueError, TypeError, ArithmeticError):
-                        eligibility = EligibilityReport(False, ("eligibility_error",))
+                    eligibility = recover(
+                        lambda: run_context.eligible(evaluated.metrics),
+                        (ValueError, TypeError, ArithmeticError),
+                        lambda _: EligibilityReport(False, ("eligibility_error",)),
+                    )
                 if not isinstance(eligibility, EligibilityReport):
                     eligibility = EligibilityReport(False, ("eligibility_error",))
                 evaluated = replace(evaluated, eligible=eligibility.eligible,
@@ -343,7 +346,8 @@ def run_evolution(run_input: RunInput) -> RunResult:
     history: list[GenerationSnapshot] = []
     best: Individual | None = None
     scales: NormalizationScales | None = None
-    try:
+    def execute():
+        nonlocal history, best, scales
         graph = deepcopy(run_input.routes.graph)
         roads = deepcopy(dict(run_input.roads))
         levels = dict(run_input.traffic_levels)
@@ -368,7 +372,6 @@ def run_evolution(run_input: RunInput) -> RunResult:
             events = extract_penalty_events(route, routes, penalties)
             breakdown = calculate_penalties(events, fitness.penalties)
             return RouteMetrics(length, time, calculate_complexity(breakdown))
-
         initial_metrics = tuple(measure(route) for route in initial)
         easy_references = compute_easy_references(routes, time_model) if fitness.preset == "easy" else None
         easy_limits = EasyLimits(fitness.easy_length_delta, fitness.easy_time_delta)
@@ -394,7 +397,6 @@ def run_evolution(run_input: RunInput) -> RunResult:
 
         def evaluate(route: Route) -> Individual:
             return assess(route, measure(route))
-
         population = tuple(assess(route, metrics)
                            for route, metrics in zip(initial, initial_metrics))
         events = tuple(GenerationEvent("admission", (), index, accepted=True, origin="initial")
@@ -421,6 +423,8 @@ def run_evolution(run_input: RunInput) -> RunResult:
                 best = candidate
         return RunResult("completed", stop if best is not None else "no_eligible_route",
                          tuple(history), best, scales)
-    except (ValueError, TypeError, KeyError, OverflowError) as error:
-        reason = "generation_failed" if history else "invalid_input"
-        return failed(reason, str(error), history, best, scales)
+    return recover(
+        execute, (ValueError, TypeError, KeyError, OverflowError),
+        lambda error: failed("generation_failed" if history else "invalid_input",
+                       russian_error("calculation_failed"), history, best, scales),
+    )

@@ -17,20 +17,12 @@ from osmnx._errors import InsufficientResponseError, ResponseStatusCodeError
 import requests
 
 from config import AreaConfig, OVERPASS_URL
+from errors import OSMLoadError, recover, osm_error
 
 
 DEFAULT_CACHE_DIR = Path(__file__).resolve().parent / "osm_cache"
 OSM_MAP_URL = "https://api.openstreetmap.org/api/0.6/map"
 _LOAD_LOCK = RLock()
-
-
-class OSMLoadError(RuntimeError):
-    """Ошибка сети, формата или пустой области с понятным типом для UI."""
-
-    def __init__(self, kind: str, detail: str):
-        self.kind = kind
-        self.detail = detail
-        super().__init__(detail)
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,10 +68,11 @@ def _validate_graph(graph: object, area: AreaConfig) -> nx.MultiDiGraph:
     if graph.number_of_nodes() == 0 or graph.number_of_edges() == 0:
         raise OSMLoadError("empty", "В выбранной области нет автомобильных дорог")
     for _, attrs in graph.nodes(data=True):
-        try:
-            x, y = float(attrs["x"]), float(attrs["y"])
-        except (KeyError, TypeError, ValueError) as error:
-            raise OSMLoadError("format", "У вершины OSM нет корректных координат") from error
+        x, y = recover(
+            lambda: (float(attrs["x"]), float(attrs["y"])),
+            (KeyError, TypeError, ValueError),
+            lambda error: osm_error(error, "format", "У вершины OSM нет корректных координат"),
+        )
         if not (area.west - 0.001 <= x <= area.east + 0.001
                 and area.south - 0.001 <= y <= area.north + 0.001):
             raise OSMLoadError("format", "Вершина OSM расположена вне запрошенной области")
@@ -123,16 +116,23 @@ def _osmnx_cache(cache_dir: Path) -> Iterator[None]:
 
 
 def _fetch_graph(area: AreaConfig, cache_dir: Path) -> nx.MultiDiGraph:
-    try:
+    def fetch() -> nx.MultiDiGraph:
         with _osmnx_cache(cache_dir):
-            graph = ox.graph_from_bbox(
+            return ox.graph_from_bbox(
                 area.bbox, network_type=area.network_type,
                 simplify=False, retain_all=True,
             )
-    except InsufficientResponseError as error:
-        raise OSMLoadError("empty", "OSM не нашёл автомобильных дорог в области") from error
-    except (requests.RequestException, ResponseStatusCodeError, TimeoutError, ConnectionError) as error:
-        raise OSMLoadError("network", f"Не удалось загрузить дорожный граф OSM: {error}") from error
+    def convert(error: Exception):
+        if isinstance(error, InsufficientResponseError):
+            return osm_error(error, "empty", "OSM не нашёл автомобильных дорог в области")
+        return osm_error(error, "network", "Не удалось загрузить дорожный граф OSM")
+
+    graph = recover(
+        fetch,
+        (InsufficientResponseError, requests.RequestException, ResponseStatusCodeError,
+         TimeoutError, ConnectionError),
+        convert,
+    )
     return _validate_graph(graph, area)
 
 
@@ -150,7 +150,7 @@ def _fetch_relations(area: AreaConfig) -> tuple[dict, ...]:
     relations: dict[int, dict] = {}
     with requests.Session() as session:
         for box in boxes:
-            try:
+            def request_tile():
                 response = session.get(
                     OSM_MAP_URL,
                     params={"bbox": ",".join(map(str, box))},
@@ -158,12 +158,18 @@ def _fetch_relations(area: AreaConfig) -> tuple[dict, ...]:
                     headers={"User-Agent": "GARoute/0.1 (local educational application)"},
                 )
                 response.raise_for_status()
-            except requests.RequestException as error:
-                raise OSMLoadError("network", f"Не удалось загрузить ограничения OSM: {error}") from error
-            try:
+                return response
+
+            response = recover(
+                request_tile,
+                (requests.RequestException,),
+                lambda error: osm_error(error, "network", "Не удалось загрузить ограничения OSM"),
+            )
+
+            def parse_response():
                 root = ElementTree.fromstring(response.content)
                 if root.tag != "osm":
-                    raise ValueError("not an OSM document")
+                    raise ValueError("Ответ OSM не является документом osm")
                 for element in root.iter("relation"):
                     tags = {tag.attrib["k"]: tag.attrib["v"] for tag in element.iter("tag")}
                     if tags.get("type") != "restriction":
@@ -180,8 +186,11 @@ def _fetch_relations(area: AreaConfig) -> tuple[dict, ...]:
                         "version": element.attrib.get("version"),
                         "timestamp": element.attrib.get("timestamp"),
                     }
-            except (ElementTree.ParseError, KeyError, ValueError) as error:
-                raise OSMLoadError("format", "Ответ OSM с ограничениями имеет неверный формат") from error
+            recover(
+                parse_response,
+                (ElementTree.ParseError, KeyError, ValueError),
+                lambda error: osm_error(error, "format", "Ответ OSM с ограничениями имеет неверный формат"),
+            )
     return tuple(relations[key] for key in sorted(relations))
 
 
@@ -189,7 +198,7 @@ def _read_cache(area: AreaConfig, request: dict, paths: tuple[Path, Path, Path])
     graph_path, relations_path, metadata_path = paths
     if not metadata_path.exists():
         return None
-    try:
+    def read():
         metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
         if (metadata["request"] != request or not graph_path.exists() or not relations_path.exists()
                 or metadata["graph_sha256"] != _hash_file(graph_path)
@@ -200,8 +209,11 @@ def _read_cache(area: AreaConfig, request: dict, paths: tuple[Path, Path, Path])
         if not isinstance(relations, list):
             raise ValueError("invalid cached relations")
         return RoadData(graph, tuple(relations), metadata, True)
-    except (OSError, KeyError, TypeError, ValueError) as error:
-        raise OSMLoadError("format", "Локальный кэш OSM повреждён; требуется явное обновление") from error
+
+    return recover(
+        read, (OSError, KeyError, TypeError, ValueError),
+        lambda error: osm_error(error, "format", "Локальный кэш OSM повреждён; требуется явное обновление"),
+    )
 
 
 def _load_road_network(
@@ -231,7 +243,7 @@ def _load_road_network(
     graph_tmp = graph_path.with_suffix(".graphml.tmp")
     relations_tmp = relations_path.with_suffix(".json.tmp")
     metadata_tmp = metadata_path.with_suffix(".json.tmp")
-    try:
+    def write_cache() -> None:
         ox.save_graphml(graph, filepath=graph_tmp)
         relations_tmp.write_text(json.dumps(relations, ensure_ascii=False), encoding="utf-8")
         metadata["graph_sha256"] = _hash_file(graph_tmp)
@@ -240,8 +252,11 @@ def _load_road_network(
         os.replace(graph_tmp, graph_path)
         os.replace(relations_tmp, relations_path)
         os.replace(metadata_tmp, metadata_path)
-    except (OSError, TypeError, ValueError) as error:
-        raise OSMLoadError("format", f"Не удалось сохранить кэш OSM: {error}") from error
+
+    recover(
+        write_cache, (OSError, TypeError, ValueError),
+        lambda error: osm_error(error, "format", "Не удалось сохранить локальный кэш OSM"),
+    )
     return RoadData(graph, relations, metadata, False)
 
 

@@ -18,6 +18,7 @@ from data.osm_loader import RoadData
 from data.restrictions import TurnRules, apply_access_to_graph
 from data.road_graph import NormalizedRoadData, check_reachability
 from data.traffic import SegmentCollection, assign_edge_levels
+from errors import parse_number, recover, russian_error
 
 
 @dataclass(slots=True)
@@ -165,17 +166,8 @@ PERCENT_FIELDS = {
 def _numeric_input(value: object) -> float | None:
     """Прочитать число из виджета без принятия NaN и бесконечности."""
 
-    if type(value) in (int, float):
-        try:
-            number = float(value)
-        except OverflowError:
-            return None
-    elif isinstance(value, str):
-        try:
-            number = float(value.strip())
-        except ValueError:
-            return None
-    else:
+    number = parse_number(value)
+    if number is None:
         return None
     return number if isfinite(number) else None
 
@@ -287,10 +279,12 @@ def propose_traffic_edit(state: UIState, segment_id: str, delta: int) -> Pending
         proposed.pop(segment_id, None)
     else:
         proposed[segment_id] = updated
-    try:
-        levels = assign_edge_levels(coverage, proposed)
-    except ValueError as error:
-        return PendingChange("traffic_edit", None, None, (str(error),))
+    levels = recover(lambda: assign_edge_levels(coverage, proposed), (ValueError,),
+                     lambda error: PendingChange(
+                         "traffic_edit", None, None, (russian_error("traffic_data_failed"),),
+                     ))
+    if isinstance(levels, PendingChange):
+        return levels
     return PendingChange("traffic_edit", (proposed, levels), state.config)
 
 
@@ -299,10 +293,15 @@ def reset_traffic(state: UIState) -> PendingChange:
 
     if state.traffic_segments is None:
         return PendingChange("traffic_reset", None, None, ("Дорожные сегменты не готовы",))
-    try:
-        levels = assign_edge_levels(state.traffic_segments, state.base_segment_levels)
-    except ValueError as error:
-        return PendingChange("traffic_reset", None, None, (str(error),))
+    levels = recover(
+        lambda: assign_edge_levels(state.traffic_segments, state.base_segment_levels),
+        (ValueError,),
+        lambda error: PendingChange(
+            "traffic_reset", None, None, (russian_error("traffic_data_failed"),),
+        ),
+    )
+    if isinstance(levels, PendingChange):
+        return levels
     return PendingChange("traffic_reset", (dict(state.base_segment_levels), levels), state.config)
 
 
