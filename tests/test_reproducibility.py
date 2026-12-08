@@ -42,7 +42,8 @@ def test_initial_population_internal_rng_and_ui_snapshot(route_context: RouteCon
                                         Random(seed), production_weight_strategy(1.0))
     second = generate_initial_population(route_context, run_input.config.ga,
                                          Random(seed), production_weight_strategy(1.0))
-    assert first.error is None and first == second
+    assert len(first.population) == run_input.config.ga.population_size
+    assert first == second
     state = prepared_state(route_context)
     state.initial_population = first
     handle, error = start_run(state)

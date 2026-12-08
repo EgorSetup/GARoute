@@ -28,8 +28,8 @@ def fixture_road(nodes, edges, *, extra_edges=(), node_tags=None):
         edge_id = (u, v, key)
         shape = (nodes[u], nodes[v])
         roads[edge_id] = RoadEdge(
-            edge_id, shape, "test", float(attrs.get("length", 100)), "test",
-            (attrs["osmid"],), attrs, 60, "observed", "maxspeed", None, 60,
+            edge_id, shape, float(attrs.get("length", 100)),
+            (attrs["osmid"],), attrs, 60,
         )
     route = Route(tuple((u, v, key) for u, v, key, _ in edges))
     context = RouteContext(graph, edges[0][0], edges[-1][1], TurnRules())

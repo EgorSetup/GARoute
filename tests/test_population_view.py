@@ -9,10 +9,9 @@ def test_route_geometry_uses_way_shape() -> None:
     ids = ((1, 2, 0), (2, 3, 0))
     shapes = (((30.0, 60.0), (30.01, 60.02), (30.02, 60.0)),
               ((30.02, 60.0), (30.025, 60.015), (30.03, 60.0)))
-    edges = {edge_id: RoadEdge(edge_id, shape, "test", 100, "test", (1,), {},
-                               60, "observed", "maxspeed", None, 60)
+    edges = {edge_id: RoadEdge(edge_id, shape, 100, (1,), {}, 60)
              for edge_id, shape in zip(ids, shapes)}
-    roads = NormalizedRoadData(None, edges, {}, (), (), {})
+    roads = NormalizedRoadData(None, edges, {}, ())
     assert route_geometry(Route(ids), roads) == [
         [30.0, 60.0], [30.01, 60.02], [30.02, 60.0],
         [30.025, 60.015], [30.03, 60.0],
@@ -22,8 +21,8 @@ def test_route_geometry_uses_way_shape() -> None:
 def test_render_replaces_layers() -> None:
     edge_id = (1, 2, 0)
     edge = RoadEdge(edge_id, ((30.0, 60.0), (30.01, 60.02), (30.02, 60.0)),
-                    "test", 100, "test", (1,), {}, 60, "observed", "maxspeed", None, 60)
-    roads = NormalizedRoadData(None, {edge_id: edge}, {}, (), (), {})
+                    100, (1,), {}, 60)
+    roads = NormalizedRoadData(None, {edge_id: edge}, {}, ())
 
     class FakeMap:
         def __init__(self):

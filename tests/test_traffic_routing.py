@@ -27,10 +27,9 @@ def roads() -> NormalizedRoadData:
         u, v, key = edge_id
         graph.add_edge(u, v, key=key, length=length)
         edges[edge_id] = RoadEdge(
-            edge_id, (coords[u], coords[v]), "fixture", length, "fixture",
-            (100 + u,), {}, 36, "observed", "maxspeed", None, "36",
+            edge_id, (coords[u], coords[v]), length, (100 + u,), {}, 36,
         )
-    return NormalizedRoadData(graph, edges, {}, (), (), {})
+    return NormalizedRoadData(graph, edges, {}, ())
 
 
 def coverage(data: NormalizedRoadData, *, split_short: bool = False) -> SegmentCollection:
@@ -51,7 +50,7 @@ def coverage(data: NormalizedRoadData, *, split_short: bool = False) -> SegmentC
 
 
 def context(data: NormalizedRoadData, levels: dict) -> RouteContext:
-    graph, _ = apply_access_to_graph(data, levels)
+    graph = apply_access_to_graph(data, levels)
     return RouteContext(graph, 1, 4, TurnRules())
 
 

@@ -25,14 +25,12 @@ _GEOD = Geod(ellps="WGS84")
 
 @dataclass(frozen=True, slots=True)
 class NormalizedRoadData:
-    """Исходный граф и рёбра с явной диагностикой неизвестных скоростей."""
+    """Граф дорог, направленные рёбра и индексы OSM ways."""
 
     graph: nx.MultiDiGraph
     edges: Mapping[EdgeId, RoadEdge]
     way_to_edges: Mapping[int, tuple[EdgeId, ...]]
-    unknown_speed_edges: tuple[EdgeId, ...]
     raw_relations: tuple[dict, ...]
-    metadata: dict
 
 
 def _speed_kph(value: object) -> float | None:
@@ -66,12 +64,12 @@ def _node_lonlat(graph: nx.MultiDiGraph, node: Hashable) -> tuple[float, float]:
     return point
 
 
-def _geometry(graph: nx.MultiDiGraph, edge_id: EdgeId, attrs: Mapping[str, object]) -> tuple[tuple[tuple[float, float], ...], str]:
+def _geometry(graph: nx.MultiDiGraph, edge_id: EdgeId, attrs: Mapping[str, object]) -> tuple[tuple[float, float], ...]:
     u, v, _ = edge_id
     start, end = _node_lonlat(graph, u), _node_lonlat(graph, v)
     raw = attrs.get("geometry")
     if raw is None:
-        return (start, end), "node_coordinates"
+        return start, end
     if not isinstance(raw, LineString):
         raise ValueError(f"edge {edge_id!r} has unsupported geometry")
     coords = tuple((float(x), float(y)) for x, y in raw.coords)
@@ -79,9 +77,9 @@ def _geometry(graph: nx.MultiDiGraph, edge_id: EdgeId, attrs: Mapping[str, objec
         raise ValueError(f"edge {edge_id!r} has invalid geometry")
     near = lambda a, b: abs(a[0] - b[0]) <= 1e-6 and abs(a[1] - b[1]) <= 1e-6
     if near(coords[0], start) and near(coords[-1], end):
-        return coords, "osm_geometry"
+        return coords
     if near(coords[-1], start) and near(coords[0], end):
-        return tuple(reversed(coords)), "osm_geometry_reversed"
+        return tuple(reversed(coords))
     raise ValueError(f"edge {edge_id!r} geometry does not meet its nodes")
 
 
@@ -92,14 +90,14 @@ def _way_ids(value: object) -> tuple[int, ...]:
     return tuple(dict.fromkeys(int(item) for item in values))
 
 
-def _selected_speed(attrs: Mapping[str, object]) -> tuple[object | None, str | None]:
+def _selected_speed(attrs: Mapping[str, object]) -> object | None:
     reversed_way = attrs.get("reversed")
     directional = "maxspeed:backward" if reversed_way is True else "maxspeed:forward"
     if directional in attrs and reversed_way in (True, False):
-        return attrs[directional], directional
+        return attrs[directional]
     if "maxspeed" in attrs:
-        return attrs["maxspeed"], "maxspeed"
-    return None, None
+        return attrs["maxspeed"]
+    return None
 
 
 def build_road_data(raw: RawRoadData, *, urban_context: bool = False) -> NormalizedRoadData:
@@ -110,59 +108,43 @@ def build_road_data(raw: RawRoadData, *, urban_context: bool = False) -> Normali
         raise ValueError("road data requires a directed MultiDiGraph")
     edges: dict[EdgeId, RoadEdge] = {}
     way_edges: dict[int, list[EdgeId]] = {}
-    unknown: list[EdgeId] = []
     for u, v, key, attrs in graph.edges(keys=True, data=True):
         edge_id = (u, v, key)
-        geometry, geometry_source = _geometry(graph, edge_id, attrs)
+        geometry = _geometry(graph, edge_id, attrs)
         raw_length = attrs.get("length")
         if raw_length is None:
             length_m = abs(_GEOD.line_length(*zip(*geometry)))
-            length_source = "geodesic_geometry"
         else:
             length_m = recover(
                 lambda: float(raw_length), (TypeError, ValueError),
                 lambda error: raise_as(error, ValueError, f"У ребра {edge_id!r} некорректная длина"),
             )
-            length_source = "osmnx_length"
         if not isfinite(length_m) or length_m <= 0:
             raise ValueError(f"edge {edge_id!r} has nonpositive length")
-        raw_speed, speed_source = _selected_speed(attrs)
+        raw_speed = _selected_speed(attrs)
         speed_kph = _speed_kph(raw_speed)
-        speed_status = "observed" if speed_kph is not None else "unknown"
-        speed_rule = "explicit_numeric" if speed_kph is not None else None
         symbolic = {"RU:urban": 60.0, "RU:living_street": 20.0}
         if type(raw_speed) is str and raw_speed in symbolic:
             speed_kph = symbolic[raw_speed]
-            speed_status = "implicit_osm_verify"
-            speed_rule = f"{raw_speed}_to_{speed_kph:g}_kph"
         if speed_kph is None and raw_speed is None and urban_context:
             road_class = attrs.get("highway")
             if road_class == "living_street" or attrs.get("living_street") == "yes":
                 speed_kph = 20.0
-                speed_rule = "RU_urban_living_street_20"
             elif type(road_class) is str and road_class in {
                 "residential", "unclassified", "tertiary", "tertiary_link",
                 "secondary", "secondary_link", "primary", "primary_link",
             }:
                 speed_kph = 60.0
-                speed_rule = "RU_urban_general_60"
-            if speed_kph is not None:
-                speed_status = "assumed_rule"
-                speed_source = "PDD_10.2+OSM_highway"
-        if speed_kph is None:
-            unknown.append(edge_id)
         edges[edge_id] = RoadEdge(
-            edge_id=edge_id, geometry_lonlat=geometry, geometry_source=geometry_source,
-            length_m=length_m, length_source=length_source,
+            edge_id=edge_id, geometry_lonlat=geometry, length_m=length_m,
             osm_way_ids=_way_ids(attrs.get("osmid")), raw_attributes=dict(attrs),
-            speed_kph=speed_kph, speed_status=speed_status,
-            speed_source=speed_source, speed_rule=speed_rule, raw_speed=raw_speed,
+            speed_kph=speed_kph,
         )
         for way_id in edges[edge_id].osm_way_ids:
             way_edges.setdefault(way_id, []).append(edge_id)
     return NormalizedRoadData(
         graph, edges, {way: tuple(ids) for way, ids in way_edges.items()},
-        tuple(unknown), raw.raw_relations, raw.metadata,
+        raw.raw_relations,
     )
 
 

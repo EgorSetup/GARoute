@@ -22,10 +22,9 @@ def roads() -> NormalizedRoadData:
     ):
         graph.add_edge(*edge_id)
         edges[edge_id] = RoadEdge(
-            edge_id, (start, end), "fixture", 100, "fixture", (101,), {},
-            36, "observed", "maxspeed", None, "36",
+            edge_id, (start, end), 100, (101,), {}, 36,
         )
-    return NormalizedRoadData(graph, edges, {}, (), (), {})
+    return NormalizedRoadData(graph, edges, {}, ())
 
 
 def frame() -> tuple[GenerationSnapshot, GenerationSnapshot]:

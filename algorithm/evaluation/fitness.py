@@ -103,20 +103,12 @@ class TimeModel:
     factors: Mapping[int, float] = field(default_factory=lambda: TRAFFIC_SPEED_FACTORS.copy())
 
 
-@dataclass(frozen=True, slots=True)
-class ResolvedSpeed:
-    """Расчётная скорость и её источник; исходный RoadEdge не меняется."""
-
-    speed_kph: float
-    source: str
-
-
-def resolve_speed(edge: RoadEdge, model: TimeModel) -> ResolvedSpeed | None:
-    """Вернуть нормализованную скорость OSM или расчётного правила области."""
+def resolve_speed(edge: RoadEdge, model: TimeModel) -> float | None:
+    """Вернуть допустимую скорость ребра в км/ч."""
 
     speed = edge.speed_kph
     if type(speed) in (int, float) and isfinite(speed) and speed > 0:
-        return ResolvedSpeed(float(speed), edge.speed_source or edge.speed_status)
+        return float(speed)
     return None
 
 
@@ -157,16 +149,15 @@ def calculate_travel_time(route: Route, context: RouteContext, time_model: TimeM
         resolved = resolve_speed(edge, time_model)
         if resolved is None:
             raise ValueError(f"unknown or invalid speed: {edge_id!r}")
-        total += 3.6 * edge.length_m / (resolved.speed_kph * factor)
+        total += 3.6 * edge.length_m / (resolved * factor)
     if not isfinite(total):
         raise ValueError("nonfinite route time")
     return total
 
 
-def unknown_required_speeds(context: RouteContext, time_model: TimeModel) -> tuple[EdgeId, ...]:
-    """Список доступных рёбер области без обязательной скорости для блокировки запуска."""
+def all_required_speeds_known(context: RouteContext, time_model: TimeModel) -> bool:
+    """Проверить наличие скорости на каждом доступном и открытом ребре."""
 
-    unknown: list[EdgeId] = []
     for edge_id in context.graph.edges(keys=True):
         if edge_id in context.closed_edges or time_model.levels.get(edge_id, 1) == 11:
             continue
@@ -174,19 +165,17 @@ def unknown_required_speeds(context: RouteContext, time_model: TimeModel) -> tup
             continue
         edge = time_model.roads.get(edge_id)
         if edge is None:
-            unknown.append(edge_id)
-            continue
+            return False
         if resolve_speed(edge, time_model) is None:
-            unknown.append(edge_id)
-    return tuple(unknown)
+            return False
+    return True
 
 
 def compute_easy_references(context: RouteContext, time_model: TimeModel) -> EasyReferences:
     """Найти L_min и T_min отдельными полными поисками при одних дорожных условиях."""
 
-    unknown = unknown_required_speeds(context, time_model)
-    if unknown:
-        raise ValueError(f"unknown required speeds: {len(unknown)}")
+    if not all_required_speeds_known(context, time_model):
+        raise ValueError("Неизвестна скорость на доступной дороге")
     def by_length(edge_id: EdgeId, _attributes: Mapping[str, object]) -> float:
         return time_model.roads[edge_id].length_m
 
@@ -202,7 +191,7 @@ def compute_easy_references(context: RouteContext, time_model: TimeModel) -> Eas
         resolved = resolve_speed(edge, time_model)
         if resolved is None:
             raise ValueError(f"unknown required speed: {edge_id!r}")
-        return 3.6 * edge.length_m / (resolved.speed_kph * speed_factor(level, time_model.factors))
+        return 3.6 * edge.length_m / (resolved * speed_factor(level, time_model.factors))
 
     quickest = find_connector(context.start, context.end, context, Random(0),
                               weight=by_time, complete=True)

@@ -2,7 +2,6 @@
 
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from hashlib import sha256
 import json
 import os
@@ -16,7 +15,7 @@ import osmnx as ox
 from osmnx._errors import InsufficientResponseError, ResponseStatusCodeError
 import requests
 
-from config import AreaConfig, OVERPASS_URL
+from config import GAROUTE_BBOX, OVERPASS_URL
 from errors import OSMLoadError, recover, osm_error
 
 
@@ -27,18 +26,16 @@ _LOAD_LOCK = RLock()
 
 @dataclass(frozen=True, slots=True)
 class RoadData:
-    """Сырой граф, полные OSM-отношения и происхождение загрузки."""
+    """Сырой граф и отношения ограничений для маршрутизации."""
 
     graph: nx.MultiDiGraph
     raw_relations: tuple[dict, ...]
-    metadata: dict
-    cache_hit: bool
 
 
-def _request_description(area: AreaConfig) -> dict:
+def _request_description() -> dict:
     return {
-        "bbox_wsen": list(area.bbox),
-        "network_type": area.network_type,
+        "bbox_wsen": list(GAROUTE_BBOX),
+        "network_type": "drive",
         "simplify": False,
         "retain_all": True,
         "osmnx_version": ox.__version__,
@@ -62,7 +59,7 @@ def _hash_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _validate_graph(graph: object, area: AreaConfig) -> nx.MultiDiGraph:
+def _validate_graph(graph: object) -> nx.MultiDiGraph:
     if not isinstance(graph, nx.MultiDiGraph):
         raise OSMLoadError("format", "OSM не вернул ориентированный мультиграф")
     if graph.number_of_nodes() == 0 or graph.number_of_edges() == 0:
@@ -73,26 +70,11 @@ def _validate_graph(graph: object, area: AreaConfig) -> nx.MultiDiGraph:
             (KeyError, TypeError, ValueError),
             lambda error: osm_error(error, "format", "У вершины OSM нет корректных координат"),
         )
-        if not (area.west - 0.001 <= x <= area.east + 0.001
-                and area.south - 0.001 <= y <= area.north + 0.001):
+        west, south, east, north = GAROUTE_BBOX
+        if not (west - 0.001 <= x <= east + 0.001
+                and south - 0.001 <= y <= north + 0.001):
             raise OSMLoadError("format", "Вершина OSM расположена вне запрошенной области")
     return graph
-
-
-def _graph_summary(graph: nx.MultiDiGraph) -> dict:
-    weak = [len(nodes) for nodes in nx.weakly_connected_components(graph)]
-    strong = [len(nodes) for nodes in nx.strongly_connected_components(graph)]
-    xs = [float(attrs["x"]) for _, attrs in graph.nodes(data=True)]
-    ys = [float(attrs["y"]) for _, attrs in graph.nodes(data=True)]
-    return {
-        "nodes": graph.number_of_nodes(),
-        "edges": graph.number_of_edges(),
-        "weak_components": len(weak),
-        "largest_weak_component": max(weak),
-        "strong_components": len(strong),
-        "largest_strong_component": max(strong),
-        "graph_bbox_wsen": [min(xs), min(ys), max(xs), max(ys)],
-    }
 
 
 @contextmanager
@@ -115,11 +97,11 @@ def _osmnx_cache(cache_dir: Path) -> Iterator[None]:
         ox.settings.useful_tags_way = old_tags
 
 
-def _fetch_graph(area: AreaConfig, cache_dir: Path) -> nx.MultiDiGraph:
+def _fetch_graph(cache_dir: Path) -> nx.MultiDiGraph:
     def fetch() -> nx.MultiDiGraph:
         with _osmnx_cache(cache_dir):
             return ox.graph_from_bbox(
-                area.bbox, network_type=area.network_type,
+                GAROUTE_BBOX, network_type="drive",
                 simplify=False, retain_all=True,
             )
     def convert(error: Exception):
@@ -133,19 +115,20 @@ def _fetch_graph(area: AreaConfig, cache_dir: Path) -> nx.MultiDiGraph:
          TimeoutError, ConnectionError),
         convert,
     )
-    return _validate_graph(graph, area)
+    return _validate_graph(graph)
 
 
-def _fetch_relations(area: AreaConfig) -> tuple[dict, ...]:
+def _fetch_relations() -> tuple[dict, ...]:
     """Получить исходные отношения через OSM API небольшими плитками."""
 
-    middle_lon = (area.west + area.east) / 2
-    middle_lat = (area.south + area.north) / 2
+    west, south, east, north = GAROUTE_BBOX
+    middle_lon = (west + east) / 2
+    middle_lat = (south + north) / 2
     boxes = (
-        (area.west, area.south, middle_lon, middle_lat),
-        (middle_lon, area.south, area.east, middle_lat),
-        (area.west, middle_lat, middle_lon, area.north),
-        (middle_lon, middle_lat, area.east, area.north),
+        (west, south, middle_lon, middle_lat),
+        (middle_lon, south, east, middle_lat),
+        (west, middle_lat, middle_lon, north),
+        (middle_lon, middle_lat, east, north),
     )
     relations: dict[int, dict] = {}
     with requests.Session() as session:
@@ -194,7 +177,7 @@ def _fetch_relations(area: AreaConfig) -> tuple[dict, ...]:
     return tuple(relations[key] for key in sorted(relations))
 
 
-def _read_cache(area: AreaConfig, request: dict, paths: tuple[Path, Path, Path]) -> RoadData | None:
+def _read_cache(request: dict, paths: tuple[Path, Path, Path]) -> RoadData | None:
     graph_path, relations_path, metadata_path = paths
     if not metadata_path.exists():
         return None
@@ -204,11 +187,11 @@ def _read_cache(area: AreaConfig, request: dict, paths: tuple[Path, Path, Path])
                 or metadata["graph_sha256"] != _hash_file(graph_path)
                 or metadata["relations_sha256"] != _hash_file(relations_path)):
             raise ValueError("cache manifest mismatch")
-        graph = _validate_graph(ox.load_graphml(filepath=graph_path), area)
+        graph = _validate_graph(ox.load_graphml(filepath=graph_path))
         relations = json.loads(relations_path.read_text(encoding="utf-8"))
         if not isinstance(relations, list):
             raise ValueError("invalid cached relations")
-        return RoadData(graph, tuple(relations), metadata, True)
+        return RoadData(graph, tuple(relations))
 
     return recover(
         read, (OSError, KeyError, TypeError, ValueError),
@@ -216,28 +199,19 @@ def _read_cache(area: AreaConfig, request: dict, paths: tuple[Path, Path, Path])
     )
 
 
-def _load_road_network(
-    area: AreaConfig, *, cache_dir: Path = DEFAULT_CACHE_DIR, refresh: bool = False,
-) -> RoadData:
+def _load_road_network(*, cache_dir: Path = DEFAULT_CACHE_DIR) -> RoadData:
     """Выполнить загрузку при удерживаемой блокировке общего состояния OSMnx."""
 
     cache_dir = Path(cache_dir)
-    request = _request_description(area)
+    request = _request_description()
     paths = _cache_paths(cache_dir, request)
-    if not refresh:
-        cached = _read_cache(area, request, paths)
-        if cached is not None:
-            return cached
+    cached = _read_cache(request, paths)
+    if cached is not None:
+        return cached
 
-    graph = _fetch_graph(area, cache_dir)
-    relations = _fetch_relations(area)
-    metadata = {
-        "request": request,
-        "fetched_at_utc": datetime.now(timezone.utc).isoformat(),
-        "source": "OpenStreetMap: drive graph via OSMnx/Overpass; restriction relations via OSM API v0.6/map",
-        "relation_count": len(relations),
-        **_graph_summary(graph),
-    }
+    graph = _fetch_graph(cache_dir)
+    relations = _fetch_relations()
+    manifest = {"request": request}
     cache_dir.mkdir(parents=True, exist_ok=True)
     graph_path, relations_path, metadata_path = paths
     graph_tmp = graph_path.with_suffix(".graphml.tmp")
@@ -246,9 +220,9 @@ def _load_road_network(
     def write_cache() -> None:
         ox.save_graphml(graph, filepath=graph_tmp)
         relations_tmp.write_text(json.dumps(relations, ensure_ascii=False), encoding="utf-8")
-        metadata["graph_sha256"] = _hash_file(graph_tmp)
-        metadata["relations_sha256"] = _hash_file(relations_tmp)
-        metadata_tmp.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
+        manifest["graph_sha256"] = _hash_file(graph_tmp)
+        manifest["relations_sha256"] = _hash_file(relations_tmp)
+        metadata_tmp.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
         os.replace(graph_tmp, graph_path)
         os.replace(relations_tmp, relations_path)
         os.replace(metadata_tmp, metadata_path)
@@ -257,13 +231,11 @@ def _load_road_network(
         write_cache, (OSError, TypeError, ValueError),
         lambda error: osm_error(error, "format", "Не удалось сохранить локальный кэш OSM"),
     )
-    return RoadData(graph, relations, metadata, False)
+    return RoadData(graph, relations)
 
 
-def load_road_network(
-    area: AreaConfig, *, cache_dir: Path = DEFAULT_CACHE_DIR, refresh: bool = False,
-) -> RoadData:
+def load_road_network(*, cache_dir: Path = DEFAULT_CACHE_DIR) -> RoadData:
     """Загрузить drive-граф и отношения, не допуская конкурирующей записи кэша."""
 
     with _LOAD_LOCK:
-        return _load_road_network(area, cache_dir=cache_dir, refresh=refresh)
+        return _load_road_network(cache_dir=cache_dir)

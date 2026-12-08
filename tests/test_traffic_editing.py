@@ -16,11 +16,10 @@ def editable_state() -> UIState:
     graph = nx.MultiDiGraph()
     graph.add_edge(*EDGE)
     edge = RoadEdge(
-        EDGE, ((30.0, 60.0), (30.001, 60.0)), "fixture", 100,
-        "fixture", (101,), {}, 36, "observed", "maxspeed", None, "36",
+        EDGE, ((30.0, 60.0), (30.001, 60.0)), 100, (101,), {}, 36,
     )
-    roads = NormalizedRoadData(graph, {EDGE: edge}, {}, (), (), {})
-    routing, _ = apply_access_to_graph(roads)
+    roads = NormalizedRoadData(graph, {EDGE: edge}, {}, ())
+    routing = apply_access_to_graph(roads)
     segment = VisualSegment(
         "s0", 101, "Улица", edge.geometry_lonlat, 100,
         (CoveredInterval(EDGE, 0, 100),),

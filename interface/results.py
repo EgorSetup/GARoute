@@ -56,7 +56,7 @@ def run_settings(record: SavedRun) -> tuple[str, ...]:
 
 def _record_population(record: SavedRun) -> PopulationResult:
     routes = record.initial_population
-    return PopulationResult(routes, len(routes), 0, ())
+    return PopulationResult(routes)
 
 
 def transfer_settings(state: UIState, record: SavedRun) -> bool:
@@ -69,7 +69,7 @@ def transfer_settings(state: UIState, record: SavedRun) -> bool:
         return False
     levels = dict(record.segment_levels)
     edge_levels = assign_edge_levels(state.traffic_segments, levels)
-    graph, _ = apply_access_to_graph(state.normalized_roads, edge_levels)
+    graph = apply_access_to_graph(state.normalized_roads, edge_levels)
     state.config = record.config
     state.endpoint_a, state.endpoint_b = record.start, record.end
     state.segment_levels, state.traffic_levels, state.routing_graph = levels, edge_levels, graph
@@ -95,7 +95,7 @@ def restore_initial_population(state: UIState, record: SavedRun) -> bool:
         return False
     levels = dict(record.segment_levels)
     edge_levels = assign_edge_levels(state.traffic_segments, levels)
-    graph, _ = apply_access_to_graph(state.normalized_roads, edge_levels)
+    graph = apply_access_to_graph(state.normalized_roads, edge_levels)
     size = len(record.initial_population)
     ga = replace(state.config.ga, population_size=size,
                  elite_count=min(state.config.ga.elite_count, size - 1),

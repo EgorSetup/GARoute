@@ -146,7 +146,7 @@ def _build_left_panel(state: UIState, open_results) -> None:
 
             def refresh_run() -> None:
                 ready = (isinstance(state.initial_population, PopulationResult)
-                         and state.initial_population.error is None
+                         and len(state.initial_population.population) == state.config.ga.population_size
                          and not state.initial_population_running)
                 (calculate_button.enable if ready and state.active_run_id is None
                  else calculate_button.disable)()

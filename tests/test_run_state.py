@@ -15,9 +15,8 @@ def prepared_state(context: RouteContext) -> UIState:
     run_input = production_input(context)
     state = UIState(config=run_input.config, routing_graph=context.graph,
                     turn_rules=context.turn_rules, endpoint_a=1, endpoint_b=6)
-    state.normalized_roads = NormalizedRoadData(context.graph, run_input.roads,
-                                                {}, (), (), {})
-    state.initial_population = PopulationResult(run_input.initial_population, 4, 4, ())
+    state.normalized_roads = NormalizedRoadData(context.graph, run_input.roads, {}, ())
+    state.initial_population = PopulationResult(run_input.initial_population)
     return state
 
 
@@ -64,7 +63,7 @@ def test_preflight_rejects_busy_p0_pending_change_and_unknown_speed(route_contex
     state.pending_change = None
     edge_id = (1, 2, 0)
     roads = dict(state.normalized_roads.edges)
-    roads[edge_id] = replace(roads[edge_id], speed_kph=None, speed_status="unknown")
+    roads[edge_id] = replace(roads[edge_id], speed_kph=None)
     state.normalized_roads = replace(state.normalized_roads, edges=roads)
     handle, error = start_run(state)
     assert handle is None and "Неизвестна скорость" in error

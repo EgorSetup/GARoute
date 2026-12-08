@@ -25,7 +25,7 @@ from algorithm.evaluation.fitness import (
 )
 from algorithm.evaluation.normalization import compute_scales
 from algorithm.models import Route, RouteContext, RouteMetrics
-from config import GAROUTE_AREA, GAROUTE_URBAN_CONTEXT
+from config import GAROUTE_BBOX, GAROUTE_URBAN_CONTEXT
 from data.osm_loader import OSMLoadError, load_road_network
 from data.restrictions import apply_access_to_graph, build_forbidden_turns
 from data.road_graph import NormalizedRoadData, build_road_data
@@ -87,21 +87,21 @@ def snap_to_node(coords: tuple[float, float], graph: nx.MultiDiGraph, endpoint: 
 def _prepare_roads(segment_length: float):
     """Подготовить геометрию и запреты в рабочем потоке вне UI."""
 
-    raw = load_road_network(GAROUTE_AREA)
+    raw = load_road_network()
     def prepare():
         normalized = build_road_data(raw, urban_context=GAROUTE_URBAN_CONTEXT)
-        graph, access_report = apply_access_to_graph(normalized)
+        graph = apply_access_to_graph(normalized)
         turn_rules = build_forbidden_turns(normalized.raw_relations, normalized)
         segments = build_visual_segments(normalized, segment_length)
         defaults = modeled_default_levels(segments, normalized)
         levels = assign_edge_levels(segments, defaults)
-        return normalized, graph, access_report, turn_rules, segments, defaults, levels
+        return normalized, graph, turn_rules, segments, defaults, levels
 
-    (normalized, graph, access_report, turn_rules,
+    (normalized, graph, turn_rules,
      segments, defaults, levels) = recover(
         prepare, (ValueError,), lambda error: osm_error(error, "format", russian_detail(error)),
     )
-    return raw, normalized, graph, access_report, turn_rules, segments, defaults, levels
+    return raw, normalized, graph, turn_rules, segments, defaults, levels
 
 
 def _road_geojson(roads: NormalizedRoadData, graph: nx.MultiDiGraph, accessible: bool) -> dict:
@@ -178,8 +178,8 @@ def create_map(state: UIState) -> MapHandle:
     """Показать область, реальные дороги и привязанные к графу точки A/B."""
 
     with ui.element("div").classes("map-stage"):
-        center = ((GAROUTE_AREA.north + GAROUTE_AREA.south) / 2,
-                  (GAROUTE_AREA.east + GAROUTE_AREA.west) / 2)
+        west, south, east, north = GAROUTE_BBOX
+        center = ((north + south) / 2, (east + west) / 2)
         map_element = ui.leaflet(center=center, zoom=13).classes("map-canvas")
         tile_layer = map_element.layers[0]
         tile_layer.url_template = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
@@ -385,7 +385,7 @@ def create_map(state: UIState) -> MapHandle:
                 )
                 if prepared is None:
                     return
-                (road_data, normalized, graph, access_report, turn_rules,
+                (road_data, normalized, graph, turn_rules,
                  segments, defaults, levels) = prepared
                 state.road_data = road_data
                 state.normalized_roads = normalized
@@ -470,7 +470,8 @@ def create_map(state: UIState) -> MapHandle:
                 context = RouteContext(graph, start, end, state.turn_rules)
                 time_model = TimeModel(roads.edges, dict(state.traffic_levels))
                 base = state.base_population
-                if not isinstance(base, PopulationResult) or base.error is not None:
+                if (not isinstance(base, PopulationResult)
+                        or len(base.population) != config.population_size):
                     base = await run_worker(
                         generate_initial_population, context, config, Random(),
                         production_weight_strategy(config.random_weight_strength),
@@ -480,7 +481,7 @@ def create_map(state: UIState) -> MapHandle:
                         set_error(True)
                         finish()
                         return
-                    if base.error is not None:
+                    if len(base.population) != config.population_size:
                         set_error(True)
                         finish()
                         return
@@ -496,7 +497,8 @@ def create_map(state: UIState) -> MapHandle:
                 scale_error = None
                 easy_refs = None
                 easy_error = None
-                if result.error is None and app_config.fitness.penalties is not None:
+                if (len(result.population) == config.population_size
+                        and app_config.fitness.penalties is not None):
                     def evaluate_p0():
                         policy = PenaltyPolicy(roads.edges)
                         references = recover(
@@ -533,10 +535,11 @@ def create_map(state: UIState) -> MapHandle:
                 state.initial_scale_error = scale_error
                 state.easy_references = easy_refs
                 state.easy_reference_error = easy_error
-                if result.error is None:
+                complete = len(result.population) == config.population_size
+                if complete:
                     population_layers.extend(render_population(map_element, result.population, roads))
                     set_route_visibility(population_layers)
-                if result.error is not None or scale_error is not None or easy_error is not None:
+                if not complete or scale_error is not None or easy_error is not None:
                     set_error(True)
                 if state.refresh_normalization is not None:
                     state.refresh_normalization()
@@ -555,8 +558,7 @@ def create_map(state: UIState) -> MapHandle:
             if not position:
                 return
             coords = (float(position["lat"]), float(position["lng"]))
-            if not (GAROUTE_AREA.south <= coords[0] <= GAROUTE_AREA.north
-                    and GAROUTE_AREA.west <= coords[1] <= GAROUTE_AREA.east):
+            if not (south <= coords[0] <= north and west <= coords[1] <= east):
                 set_error(True)
                 return
             endpoint = state.map_mode

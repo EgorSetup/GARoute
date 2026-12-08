@@ -19,8 +19,8 @@ def prepared_state(context: RouteContext) -> UIState:
     source = production_input(context)
     state = UIState(config=source.config, routing_graph=context.graph,
                     turn_rules=context.turn_rules, endpoint_a=context.start, endpoint_b=context.end)
-    state.normalized_roads = NormalizedRoadData(context.graph, source.roads, {}, (), (), {})
-    state.base_population = PopulationResult(source.initial_population, 4, 4, ())
+    state.normalized_roads = NormalizedRoadData(context.graph, source.roads, {}, ())
+    state.base_population = PopulationResult(source.initial_population)
     state.initial_population = state.base_population
     state.base_scales = NormalizationScales(1, 3.5, 1)
     return state
@@ -117,7 +117,7 @@ def test_repeated_preset_policy(route_context: RouteContext) -> None:
 def test_easy_uses_same_p0_and_shared_scales(route_context: RouteContext) -> None:
     state = prepared_state(route_context)
     base = state.base_population.population
-    state.initial_population = PopulationResult((base[0], base[1], base[2], base[0]), 4, 1, ())
+    state.initial_population = PopulationResult((base[0], base[1], base[2], base[0]))
     state.initial_population_preset = "easy"
     switch_preset(state, "easy")
     completed(state)

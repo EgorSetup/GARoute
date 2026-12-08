@@ -4,8 +4,7 @@ import networkx as nx
 
 from data.osm_loader import RoadData
 from data.restrictions import (
-    apply_access_to_graph, build_forbidden_turns, edge_access,
-    is_edge_accessible, is_turn_allowed,
+    apply_access_to_graph, build_forbidden_turns, is_edge_accessible, is_turn_allowed,
 )
 from data.road_graph import build_road_data
 
@@ -15,20 +14,18 @@ def road_data(*, reversed_way=False, **tags):
     graph.add_node(1, x=30.38, y=60.01)
     graph.add_node(2, x=30.39, y=60.01)
     graph.add_edge(1, 2, key=0, osmid=42, length=100, reversed=reversed_way, **tags)
-    return build_road_data(RoadData(graph, (), {}, False))
+    return build_road_data(RoadData(graph, ()))
 
 
 def test_oneway() -> None:
     data = road_data(oneway=True)
     assert is_edge_accessible((1, 2, 0), data)
     assert not is_edge_accessible((2, 1, 0), data)
-    assert edge_access((2, 1, 0), data).reason == "direction_not_in_graph"
 
 
 def test_denied_car_access() -> None:
     data = road_data(access="no")
     assert not is_edge_accessible((1, 2, 0), data)
-    assert edge_access((1, 2, 0), data).status == "denied"
     assert is_edge_accessible((1, 2, 0), road_data(access="no", motorcar="yes"))
     assert not is_edge_accessible((1, 2, 0), road_data(access="yes", motor_vehicle="no"))
 
@@ -44,19 +41,16 @@ def test_directional_access_respects_way_orientation() -> None:
 def test_closed_edge() -> None:
     data = road_data()
     assert not is_edge_accessible((1, 2, 0), data, {(1, 2, 0): 11})
-    graph, report = apply_access_to_graph(data, {(1, 2, 0): 11})
-    assert report.closed == ((1, 2, 0),)
+    graph = apply_access_to_graph(data, {(1, 2, 0): 11})
     assert graph[1][2][0]["car_access"] is False
     assert "car_access" not in data.graph[1][2][0]
 
 
-def test_unsupported_report() -> None:
+def test_unsupported_access_is_excluded() -> None:
     data = road_data(access="yes", **{"motor_vehicle:conditional": "no @ (Mo-Fr 08:00-09:00)"})
-    graph, report = apply_access_to_graph(data)
-    assert report.allowed == 0 and len(report.unsupported) == 1
+    graph = apply_access_to_graph(data)
     assert graph[1][2][0]["car_access"] is False
     assert not is_edge_accessible((1, 2, 0), road_data(motorcar="destination"))
-    assert edge_access((1, 2, 0), road_data(motorcar="destination")).status == "unsupported"
 
 
 def turn_data():
@@ -68,7 +62,7 @@ def turn_data():
         (5, 2, 0, 40), (1, 2, 1, 50),
     ):
         graph.add_edge(u, v, key=key, osmid=way, length=100, reversed=False)
-    return build_road_data(RoadData(graph, (), {}, False))
+    return build_road_data(RoadData(graph, ()))
 
 
 def relation(restriction="no_left_turn", via_type="node", extra_tags=None):
@@ -81,8 +75,6 @@ def relation(restriction="no_left_turn", via_type="node", extra_tags=None):
 
 def test_no_turn() -> None:
     rules = build_forbidden_turns((relation(),), turn_data())
-    assert rules.applied_relation_ids == (7,)
-    assert not rules.issues
     assert not is_turn_allowed((1, 2, 0), (2, 3, 0), rules)
     assert is_turn_allowed((1, 2, 0), (2, 4, 0), rules)
 
@@ -104,16 +96,14 @@ def test_parallel_edge_rule() -> None:
     rules = build_forbidden_turns((relation(),), data)
     assert is_turn_allowed((1, 2, 1), (2, 3, 0), rules)
     data.graph[1][2][1]["osmid"] = 10
-    ambiguous = build_forbidden_turns((relation(),), build_road_data(RoadData(data.graph, (), {}, False)))
+    ambiguous = build_forbidden_turns((relation(),), build_road_data(RoadData(data.graph, ())))
     assert not ambiguous.forbidden
-    assert ambiguous.issues[0].reason == "ambiguous_way_mapping"
 
 
-def test_via_way_report() -> None:
+def test_unsupported_turn_restrictions_are_ignored() -> None:
     rules = build_forbidden_turns((relation(via_type="way"),), turn_data())
-    assert not rules.forbidden and not rules.applied_relation_ids
-    assert rules.issues[0].reason == "via_way_unsupported"
+    assert not rules.forbidden
     conditional = build_forbidden_turns((relation(extra_tags={"restriction:conditional": "no_left_turn @ (Mo-Fr)"}),), turn_data())
-    assert conditional.issues[0].reason == "conditional_unsupported"
+    assert not conditional.forbidden
     special = build_forbidden_turns((relation("no_entry"),), turn_data())
-    assert special.issues[0].reason == "restriction_type_unsupported"
+    assert not special.forbidden

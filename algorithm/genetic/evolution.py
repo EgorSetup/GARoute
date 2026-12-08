@@ -9,7 +9,7 @@ from typing import Callable, Mapping, Sequence
 
 from algorithm.evaluation.fitness import (
     TimeModel, calculate_length, calculate_travel_time, check_easy_constraints,
-    compute_easy_references, evaluate_cost, resolve_preset, unknown_required_speeds,
+    all_required_speeds_known, compute_easy_references, evaluate_cost, resolve_preset,
 )
 from algorithm.evaluation.normalization import NormalizationScales, compute_scales, validate_manual_scales
 from algorithm.evaluation.penalties import (
@@ -357,9 +357,8 @@ def run_evolution(run_input: RunInput) -> RunResult:
         routes = replace(run_input.routes, graph=graph, closed_edges=closed)
         time_model = TimeModel(roads, levels)
         penalties = PenaltyPolicy(roads)
-        unknown = unknown_required_speeds(routes, time_model)
-        if unknown:
-            return failed("unknown_required_speeds", f"{len(unknown)} рёбер: {unknown[:5]!r}")
+        if not all_required_speeds_known(routes, time_model):
+            return failed("unknown_required_speeds", "Неизвестна скорость на доступной дороге")
         initial = tuple(Route(tuple(route.edges)) for route in run_input.initial_population)
         if len(initial) != ga.population_size:
             return failed("invalid_initial_population", "P0 must contain exactly N routes")

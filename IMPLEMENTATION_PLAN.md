@@ -390,13 +390,13 @@
 
 **Файлы:** `data/osm_loader.py`, `config.py`, `tests/test_osm_loader.py`, `DECISIONS.md`.
 
-**Вход / выход / интерфейсы:** load_road_network(area: AreaConfig) -> RoadData; RoadData содержит граф, исходные отношения и метаданные.
+**Вход / выход / интерфейсы:** load_road_network(*, cache_dir=...) -> RoadData; фиксированная область берётся из `GAROUTE_BBOX` в `config.py`; RoadData содержит граф и исходные отношения. Расширение области не поддерживается.
 
 - [x] 1. Получить точные границы Q01 и записать решение; не извлекать координаты из приблизительного изображения.
 - [x] 2. Загружать автомобильную сеть с требуемыми атрибутами и исходными ограничениями; не считать стандартный граф достаточным источником всех relations.
 - [x] 3. Сохранять локальный кэш с областью, датой и параметрами загрузки; исключить большие временные данные из Git.
 - [x] 4. Разделить ошибки сети/формата/пустой области и показать их в уже готовом UI.
-- [ ] Проверка: python -m pytest tests/test_osm_loader.py -q: test_cache_metadata, test_network_error, test_empty_area; один реальный запрос согласованной области.
+- [ ] Проверка: python -m pytest tests/test_osm_loader.py -q: тесты фиксированного bbox, локального кэша, сетевого сбоя и пустого графа; один реальный запрос согласованной области.
 - [ ] Закрытие: подтвердить критерий ниже, обновить статус/CURRENT_TASK/PROGRESS, сделать осмысленный коммит после Git-инициализации.
 
 **Готово, когда:** Граф и исходные данные ограничений получены, источник и область известны, ошибка загрузки не маскируется.
@@ -428,7 +428,7 @@
 
 **Файлы:** `data/restrictions.py`, `tests/test_restrictions.py`.
 
-**Вход / выход / интерфейсы:** is_edge_accessible(edge_id, road_data, traffic) -> bool; RestrictionReport.
+**Вход / выход / интерфейсы:** is_edge_accessible(edge_id, road_data, traffic) -> bool; apply_access_to_graph(...) -> граф. TurnRules содержит запрещённые пары рёбер; пассивный отчёт причин не формируется.
 
 - [x] 1. Согласовать с загрузчиком поддерживаемую фильтрацию автомобильного доступа.
 - [x] 2. Проверять существование направления, явные запреты и эффективный уровень 11.
@@ -526,7 +526,7 @@
 
 **Файлы:** `algorithm/genetic/initialization.py`, `data/road_graph.py`, `tests/test_initialization.py`.
 
-**Вход / выход / интерфейсы:** generate_candidate(context, config, rng) -> CandidateOutcome; Route=tuple[EdgeId,...].
+**Вход / выход / интерфейсы:** generate_candidate(context, config, rng) -> Route | None; Route=tuple[EdgeId,...]. Причины отказа и промежуточные точки не хранятся.
 
 - [x] 1. Принимать стратегию положительных случайных весов через аргумент; проверить конечность/положительность. В тестах использовать явно искусственную детерминированную стратегию. Не создавать производственный default до Q06-C; его первоначальное подключение и тесты входят в T03.05, подключение к полному циклу — T06.03.
 - [x] 2. Выбрать 1–4 промежуточные вершины и построить соединения с контекстом стыков.
@@ -564,7 +564,7 @@
 
 **Файлы:** `algorithm/genetic/initialization.py`, `algorithm/genetic/validation.py`, `tests/test_initialization.py`.
 
-**Вход / выход / интерфейсы:** route_signature(route) -> tuple[EdgeId,...]; generate_initial_population(context, config, rng) -> PopulationResult.
+**Вход / выход / интерфейсы:** route_signature(route) -> tuple[EdgeId,...]; generate_initial_population(context, config, rng) -> PopulationResult, содержащий только полную популяцию либо пустой результат.
 
 - [x] 1. Считать копии по упорядоченным EdgeId, включая key.
 - [x] 2. Заполнять каждое место не более чем за MAX_GENERATION_ATTEMPTS попыток.
@@ -602,7 +602,7 @@
 
 **Файлы:** `algorithm/evaluation/fitness.py`, `data/traffic.py`, `config.py`, `tests/test_metrics.py`, `DECISIONS.md`.
 
-**Вход / выход / интерфейсы:** calculate_length(route, context, time_model) -> float; calculate_travel_time(route, context, time_model) -> float; unknown_required_speeds(context, time_model) -> tuple[EdgeId, ...].
+**Вход / выход / интерфейсы:** calculate_length(route, context, time_model) -> float; calculate_travel_time(route, context, time_model) -> float; all_required_speeds_known(context, time_model) -> bool.
 
 - [x] 1. Записать рабочее решение Q02 VERIFY и политику Q03-B: таблица коэффициентов 1–10, без добавочных задержек, unknown блокирует запуск.
 - [x] 2. Посчитать длину в метрах и время в секундах по принятой модели.
@@ -1204,14 +1204,14 @@
 | Тип | Владелец | Минимальное содержание |
 |---|---|---|
 | EdgeId, Route | algorithm/models.py, T03.01; OSM-адаптер T02.02 | Направленная тройка u/v/key; неизменяемая последовательность таких троек |
-| AreaConfig | config.py, T02.01 | Согласованные границы, параметры загрузки, без выдуманных координат |
-| RoadData, RoadEdge | data/road_graph.py, T02.02 | Граф, геометрии, length_m, атрибуты/статусы, связь с OSM ways |
-| TurnRules, RestrictionReport | data/restrictions.py, T03.01 (чистый контракт), T02.04 (OSM-парсер) | Запрещённые пары EdgeId, поддержанные и неподдержанные отношения |
+| GAROUTE_BBOX | config.py, T02.01 | Фиксированные согласованные границы WGS84; расширения нет |
+| RoadData, RoadEdge | data/osm_loader.py и data/road_graph.py, T02.02 | Граф, исходные отношения, геометрии, length_m, атрибуты и связь с OSM ways; без диагностической provenance |
+| TurnRules | data/restrictions.py, T03.01 (чистый контракт), T02.04 (OSM-парсер) | Запрещённые пары EdgeId |
 | RouteContext | algorithm/models.py, T03.01 | RoadData, A/B, доступ/TurnRules, эффективные уровни, неизменяемые входы проверки |
 | GAConfig | algorithm/models.py; defaults в config.py, T01.01 | N/E/Pc/Pm/G_max, лимиты копий/попыток, seed, мутация, турнир, стагнация, параметры генерации |
 | FitnessConfig, Weights | algorithm/models.py, T01.04/T04.05 | Пресет, веса T/L/C, коэффициенты штрафов, нормализация, ограничения новичка |
 | ValidationReport | algorithm/models.py, T01.01/T03.01 | valid и список кодов/сообщений причин, не только True/False |
-| CandidateOutcome, PopulationResult | algorithm/models.py, T03.02/T03.04 | Успех/ошибка, кандидат или полная популяция, причины/попытки |
+| PopulationResult | algorithm/genetic/initialization.py, T03.04 | Только полная популяция либо пустой результат; без причин/счётчиков |
 | Individual | algorithm/models.py, T03.02/T04.05 | ID, Route, RouteMetrics/J после оценки, происхождение/родители |
 | RouteMetrics, PenaltyEvents, PenaltyBreakdown | algorithm/models.py, T04.01–T04.03 | L_m, T_s, C; события P01–P15, количества/слагаемые, неизвестные признаки |
 | NormalizationScales | algorithm/models.py, T04.04 | Tref_s, Lref_m, Cref, источник auto/manual; неизменяемо в запуске |
@@ -1226,14 +1226,14 @@
 | MapHandle, ViewHandles, layer_state | interface/map_view.py и layout.py, T01.02 | Только ссылки на UI/слои; не хранить там единственную копию расчётных данных |
 | Frame, playback controller | visualization/animation.py, T08.01 | Выбранный run_id/номер поколения, состояние таймера/скорость, ссылки на сохранённые данные |
 
-Договорённости об ошибках: ожидаемый отказ генерации возвращается как типизированный результат с причиной; непредвиденная ошибка не маскируется под «нет маршрута». Вычислительные результаты содержат конечные числа, если оценка определена. Не использовать ноль вместо отсутствующего значения. Связующие пути возвращают Route или None; после сборки полный маршрут всё равно проверяется.
+Договорённости об ошибках: P0 возвращает полную популяцию нужного размера либо пустой результат; причины отдельных отбраковок не накапливаются. Непредвиденная ошибка не маскируется под «нет маршрута». Вычислительные результаты содержат конечные числа, если оценка определена. Не использовать ноль вместо отсутствующего значения. Связующие пути возвращают Route или None; после сборки полный маршрут всё равно проверяется.
 
 ## Контроль решений до зависимых работ
 
 | Подпункт | Статус | Первая зависимая работа / точное чтение |
 |---|---|---|
 | Q12-C | ACCEPTED | T00.03: личный public `EgorSetup/GARoute`; DECISIONS Q12, SPEC S10.1 |
-| Q01-C | ACCEPTED | T02.01: границы WGS84 и явное расширение на 1 км; DECISIONS Q01, SPEC S01 |
+| Q01-C | ACCEPTED | T02.01: фиксированные границы WGS84 без расширения; DECISIONS Q01, SPEC R02 |
 | Q03-B, Q11-B | ACCEPTED / TECHNICAL | T02.02/T02.06/T04.04/T06.03; соответствующие подразделы DECISIONS |
 | Q05-A/B | ACCEPTED | T03.03; DECISIONS Q05-A/B, SPEC S05.1 |
 | Q06-A/B | ACCEPTED | T03.02/T05.01/T05.03; DECISIONS Q06-B, SPEC S07 |

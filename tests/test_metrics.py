@@ -5,7 +5,7 @@ from dataclasses import replace
 import pytest
 
 from algorithm.evaluation.fitness import (
-    TimeModel, calculate_length, calculate_travel_time, resolve_speed, unknown_required_speeds,
+    TimeModel, all_required_speeds_known, calculate_length, calculate_travel_time, resolve_speed,
 )
 from algorithm.models import RoadEdge, Route
 from data.traffic import speed_factor
@@ -13,9 +13,7 @@ from data.traffic import speed_factor
 
 def road(edge_id, length, speed):
     return RoadEdge(
-        edge_id, ((0.0, 0.0), (0.001, 0.001)), "test", length, "test",
-        (1,), {}, speed, "observed" if speed is not None else "unknown",
-        "maxspeed" if speed is not None else None, None, speed,
+        edge_id, ((0.0, 0.0), (0.001, 0.001)), length, (1,), {}, speed,
     )
 
 
@@ -71,22 +69,21 @@ def test_missing_speed_policy(metrics_case):
     roads = dict(model.roads)
     roads[(2, 5, 0)] = road((2, 5, 0), 200, None)
     model = replace(model, roads=roads)
-    assert unknown_required_speeds(context, model) == ((2, 5, 0),)
+    assert not all_required_speeds_known(context, model)
     with pytest.raises(ValueError, match="unknown or invalid speed"):
         calculate_travel_time(route, context, model)
-    assert unknown_required_speeds(context, replace(model, levels={(2, 5, 0): 11})) == ()
+    assert all_required_speeds_known(context, replace(model, levels={(2, 5, 0): 11}))
 
 
 def test_normalized_assumed_speed_is_used_without_manual_settings(metrics_case):
     context, route, model = metrics_case
     edge_id = (2, 5, 0)
     roads = dict(model.roads)
-    roads[edge_id] = replace(road(edge_id, 200, 20), speed_status="assumed_rule",
-                             speed_source="PDD_10.2+OSM_highway")
+    roads[edge_id] = road(edge_id, 200, 20)
     model = replace(model, roads=roads)
-    assert resolve_speed(roads[edge_id], model).source == "PDD_10.2+OSM_highway"
+    assert resolve_speed(roads[edge_id], model) == 20
     assert calculate_travel_time(route, context, model) == pytest.approx(10 + 36 + 10)
-    assert unknown_required_speeds(context, model) == ()
+    assert all_required_speeds_known(context, model)
 
 
 def test_invalid_route_and_nonfinite(metrics_case):

@@ -1,11 +1,10 @@
 """Границы, кэш и честные ошибки загрузки OSM без сетевых запросов."""
 
 import networkx as nx
-from pyproj import Geod
 import pytest
 import requests
 
-from config import AreaConfig, GAROUTE_AREA
+from config import GAROUTE_BBOX
 from data import osm_loader
 
 
@@ -18,49 +17,25 @@ def sample_graph() -> nx.MultiDiGraph:
     return graph
 
 
-def test_area_expansion_is_explicit() -> None:
-    area = GAROUTE_AREA
-    assert area.bbox == (30.342574, 59.988787, 30.427426, 60.031213)
-    assert area.network_type == "drive"
-    expanded = area.expanded()
-    assert area.bbox == (30.342574, 59.988787, 30.427426, 60.031213)
-    assert expanded.west < area.west and expanded.east > area.east
-    assert expanded.south < area.south and expanded.north > area.north
-    geod = Geod(ellps="WGS84")
-    assert geod.inv(area.west, area.north, expanded.west, area.north)[2] == pytest.approx(1000, abs=3)
-    with pytest.raises(ValueError, match="WGS84"):
-        AreaConfig(59.0, 60.0, 30.4, 30.3)
+def test_road_area_is_fixed() -> None:
+    assert GAROUTE_BBOX == (30.342574, 59.988787, 30.427426, 60.031213)
+    assert osm_loader._request_description()["network_type"] == "drive"
 
 
-def test_current_area_doubles_original_footprint_around_same_center() -> None:
-    original = AreaConfig(north=60.025, south=59.995, east=30.415, west=30.355)
-    current = GAROUTE_AREA
-    assert (current.north + current.south) / 2 == pytest.approx((original.north + original.south) / 2)
-    assert (current.east + current.west) / 2 == pytest.approx((original.east + original.west) / 2)
-    original_area = (original.north - original.south) * (original.east - original.west)
-    current_area = (current.north - current.south) * (current.east - current.west)
-    assert current_area / original_area == pytest.approx(2, rel=1e-4)
-
-
-def test_cache_metadata(monkeypatch, tmp_path) -> None:
+def test_cache_reuses_graph_and_relations(monkeypatch, tmp_path) -> None:
     calls = {"graph": 0, "relations": 0}
-    def graph(area, cache_dir):
+    def graph(cache_dir):
         calls["graph"] += 1
         return sample_graph()
-    def relations(area):
+    def relations():
         calls["relations"] += 1
         return ({"type": "relation", "id": 7, "members": [],
                  "tags": {"type": "restriction", "restriction": "no_left_turn"}},)
     monkeypatch.setattr(osm_loader, "_fetch_graph", graph)
     monkeypatch.setattr(osm_loader, "_fetch_relations", relations)
-    first = osm_loader.load_road_network(GAROUTE_AREA, cache_dir=tmp_path)
-    assert not first.cache_hit and first.metadata["nodes"] == 2
-    assert first.metadata["edges"] == 2 and first.metadata["relation_count"] == 1
-    assert first.metadata["request"]["bbox_wsen"] == list(GAROUTE_AREA.bbox)
-    assert first.metadata["request"]["simplify"] is False
-    assert first.metadata["fetched_at_utc"] and first.metadata["source"]
-    second = osm_loader.load_road_network(GAROUTE_AREA, cache_dir=tmp_path)
-    assert second.cache_hit and second.graph.number_of_edges() == 2
+    first = osm_loader.load_road_network(cache_dir=tmp_path)
+    second = osm_loader.load_road_network(cache_dir=tmp_path)
+    assert first.graph.number_of_edges() == second.graph.number_of_edges() == 2
     assert second.raw_relations[0]["id"] == 7
     assert calls == {"graph": 1, "relations": 1}
 
@@ -70,19 +45,19 @@ def test_network_error(monkeypatch, tmp_path) -> None:
         raise requests.Timeout("timed out")
     monkeypatch.setattr(osm_loader.ox, "graph_from_bbox", unavailable)
     with pytest.raises(osm_loader.OSMLoadError) as error:
-        osm_loader.load_road_network(GAROUTE_AREA, cache_dir=tmp_path)
+        osm_loader.load_road_network(cache_dir=tmp_path)
     assert error.value.kind == "network"
 
 
 def test_empty_area(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(osm_loader.ox, "graph_from_bbox", lambda *args, **kwargs: nx.MultiDiGraph())
     with pytest.raises(osm_loader.OSMLoadError) as error:
-        osm_loader.load_road_network(GAROUTE_AREA, cache_dir=tmp_path)
+        osm_loader.load_road_network(cache_dir=tmp_path)
     assert error.value.kind == "empty"
 
 
 def test_relation_format_error(monkeypatch, tmp_path) -> None:
-    monkeypatch.setattr(osm_loader, "_fetch_graph", lambda area, cache: sample_graph())
+    monkeypatch.setattr(osm_loader, "_fetch_graph", lambda cache: sample_graph())
     class Response:
         content = b"not XML"
         def raise_for_status(self):
@@ -96,7 +71,7 @@ def test_relation_format_error(monkeypatch, tmp_path) -> None:
             return Response()
     monkeypatch.setattr(osm_loader.requests, "Session", Session)
     with pytest.raises(osm_loader.OSMLoadError) as error:
-        osm_loader.load_road_network(GAROUTE_AREA, cache_dir=tmp_path)
+        osm_loader.load_road_network(cache_dir=tmp_path)
     assert error.value.kind == "format"
 
 
@@ -118,7 +93,7 @@ def test_raw_relations_are_deduplicated_across_tiles(monkeypatch) -> None:
         def get(self, *args, **kwargs):
             return Response()
     monkeypatch.setattr(osm_loader.requests, "Session", Session)
-    relations = osm_loader._fetch_relations(GAROUTE_AREA)
+    relations = osm_loader._fetch_relations()
     assert len(relations) == 1
     assert relations[0]["members"][0] == {"type": "way", "ref": 123, "role": "from"}
     assert relations[0]["tags"]["restriction"] == "no_left_turn"

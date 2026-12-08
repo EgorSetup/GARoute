@@ -66,8 +66,7 @@ def production_input(context: RouteContext, **ga_changes) -> RunInput:
     for u, v, key, attributes in context.graph.edges(keys=True, data=True):
         edge_id = (u, v, key)
         roads[edge_id] = RoadEdge(edge_id, ((0.0, 0.0), (0.001, 0.001)),
-                                  "test", attributes["length"], "test", (1,), {},
-                                  36.0, "observed", "maxspeed", None, "36")
+                                  attributes["length"], (1,), {}, 36.0)
     return RunInput(tuple(person.route for person in known_population(context)),
                     replace(base, ga=ga, fitness=fitness), context, roads, rng_seed=7)
 
@@ -149,7 +148,7 @@ def test_unknown_speed_blocks_production(route_context: RouteContext) -> None:
     run_input = production_input(route_context)
     roads = dict(run_input.roads)
     edge_id = (1, 2, 0)
-    roads[edge_id] = replace(roads[edge_id], speed_kph=None, speed_status="unknown")
+    roads[edge_id] = replace(roads[edge_id], speed_kph=None)
     run = run_evolution(replace(run_input, roads=roads))
     assert run.status == "failed" and run.stop_reason == "unknown_required_speeds"
     assert run.history == ()
@@ -213,7 +212,7 @@ def test_synthetic_generation_pipeline(route_context: RouteContext, method: str)
                      crossover_probability=1, mutation_probability=1,
                      mutation_method=method)
     initial = generate_initial_population(route_context, config, Random(9), length_weight)
-    assert initial.error is None and len(initial.population) == 4
+    assert len(initial.population) == config.population_size
     evaluate = evaluate_for(route_context)
     current = tuple(map(evaluate, initial.population))
     before = tuple(person.route.edges for person in current)

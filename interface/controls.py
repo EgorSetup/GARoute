@@ -221,7 +221,7 @@ def apply_setting_change(state: UIState, pending: PendingChange) -> bool:
         segment_levels, edge_levels = pending.value
         if state.normalized_roads is None:
             return False
-        graph, _ = apply_access_to_graph(state.normalized_roads, edge_levels)
+        graph = apply_access_to_graph(state.normalized_roads, edge_levels)
         state.segment_levels = dict(segment_levels)
         state.traffic_levels = dict(edge_levels)
         state.routing_graph = graph

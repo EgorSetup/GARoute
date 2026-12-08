@@ -1,13 +1,12 @@
 """Подготовка независимого расчёта и приём только актуального результата."""
 
 from copy import deepcopy
-from collections import Counter
 from dataclasses import dataclass, field
 from uuid import uuid4
 
 from algorithm.genetic.evolution import RunInput, RunResult
 from algorithm.genetic.initialization import PopulationResult
-from algorithm.evaluation.fitness import TimeModel, unknown_required_speeds
+from algorithm.evaluation.fitness import TimeModel, all_required_speeds_known
 from algorithm.models import AppConfig, ConditionKey, RouteContext
 from config import validate_config
 from interface.controls import UIState
@@ -133,7 +132,8 @@ def start_run(state: UIState) -> tuple[RunHandle | None, str | None]:
     if not report.ready_for_run:
         return None, "; ".join((*report.errors, *report.unresolved))
     population = state.base_population or state.initial_population
-    if not isinstance(population, PopulationResult) or population.error is not None:
+    if (not isinstance(population, PopulationResult)
+            or len(population.population) != state.config.ga.population_size):
         return None, "Сначала сформируйте полную P0"
     if (state.routing_graph is None or state.normalized_roads is None
             or state.endpoint_a is None or state.endpoint_b is None):
@@ -142,18 +142,10 @@ def start_run(state: UIState) -> tuple[RunHandle | None, str | None]:
         return None, "Размер P0 не совпадает с N"
     condition_key = build_condition_key(state)
     run_input = build_run_snapshot(state)
-    missing_speeds = unknown_required_speeds(
+    if not all_required_speeds_known(
         run_input.routes, TimeModel(run_input.roads, run_input.traffic_levels),
-    )
-    if missing_speeds:
-        classes = Counter(
-            str(run_input.roads[edge_id].raw_attributes.get("highway", "без класса"))
-            if edge_id in run_input.roads and run_input.roads[edge_id].raw_speed is None
-            else "неоднозначный maxspeed"
-            for edge_id in missing_speeds
-        )
-        details = ", ".join(f"{name}: {count}" for name, count in sorted(classes.items()))
-        return None, f"Неизвестна скорость {len(missing_speeds)} доступных рёбер дороги ({details})"
+    ):
+        return None, "Неизвестна скорость на доступной дороге"
     run_id = uuid4().hex
     state.active_run_id = run_id
     state.active_run_input = run_input

@@ -23,11 +23,10 @@ def road_data(*specs) -> NormalizedRoadData:
         graph.add_edge(u, v, key=key, car_access=True, length=length)
         edge_id = (u, v, key)
         edges[edge_id] = RoadEdge(
-            edge_id, ((u * 0.001, 0.0), (v * 0.001, 0.0)), "fixture",
-            length, "fixture", (way,), {"name": name} if name else {},
-            36, "observed", "maxspeed", None, "36",
+            edge_id, ((u * 0.001, 0.0), (v * 0.001, 0.0)), length,
+            (way,), {"name": name} if name else {}, 36,
         )
-    return NormalizedRoadData(graph, edges, {}, (), (), {})
+    return NormalizedRoadData(graph, edges, {}, ())
 
 
 def test_short_street() -> None:
