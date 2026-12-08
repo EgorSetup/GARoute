@@ -34,6 +34,7 @@ from interface.controls import (
     UIState, request_condition_change,
     propose_traffic_edit, reset_traffic, select_endpoint,
 )
+from interface.errors import mark_page_error, run_worker
 from interface.run_state import SavedRun
 from algorithm.genetic.evolution import GenerationSnapshot
 from visualization.history_view import generation_layers
@@ -187,9 +188,7 @@ def create_map(state: UIState) -> MapHandle:
         traffic_layers: list[object] = []
 
         def set_error(failed: bool) -> None:
-            state.ui_error = failed
-            if state.refresh_run is not None:
-                state.refresh_run()
+            mark_page_error(state, failed)
 
         def set_route_visibility(layers: list[object]) -> None:
             for layer in layers:
@@ -369,19 +368,21 @@ def create_map(state: UIState) -> MapHandle:
                     state.refresh_run()
                 if state.refresh_map_controls is not None:
                     state.refresh_map_controls()
-                try:
-                    (road_data, normalized, graph, access_report, turn_rules,
-                     segments, defaults, levels) = await asyncio.to_thread(
-                        _prepare_roads, state.config.ga.segment_length_m,
-                    )
-                except OSMLoadError:
+                def load_failed(_: Exception) -> None:
                     state.graph_loading = False
                     state.graph_load_failed = True
                     if state.refresh_run is not None:
                         state.refresh_run()
                     if state.refresh_map_controls is not None:
                         state.refresh_map_controls()
+                prepared = await run_worker(
+                    _prepare_roads, state.config.ga.segment_length_m,
+                    recover=load_failed, expected=(OSMLoadError,),
+                )
+                if prepared is None:
                     return
+                (road_data, normalized, graph, access_report, turn_rules,
+                 segments, defaults, levels) = prepared
                 state.road_data = road_data
                 state.normalized_roads = normalized
                 state.routing_graph = graph
@@ -466,12 +467,12 @@ def create_map(state: UIState) -> MapHandle:
                 time_model = TimeModel(roads.edges, dict(state.traffic_levels))
                 base = state.base_population
                 if not isinstance(base, PopulationResult) or base.error is not None:
-                    try:
-                        base = await asyncio.to_thread(
-                            generate_initial_population, context, config, Random(),
-                            production_weight_strategy(config.random_weight_strength),
-                        )
-                    except (ValueError, OverflowError):
+                    base = await run_worker(
+                        generate_initial_population, context, config, Random(),
+                        production_weight_strategy(config.random_weight_strength),
+                        recover=lambda _: None, expected=(ValueError, OverflowError),
+                    )
+                    if base is None:
                         set_error(True)
                         finish()
                         return
@@ -487,7 +488,6 @@ def create_map(state: UIState) -> MapHandle:
                 if (state.endpoint_a, state.endpoint_b, state.config) != (start, end, app_config):
                     finish()
                     return
-                complexity_error = None
                 scales = None
                 scale_error = None
                 easy_refs = None
@@ -513,10 +513,7 @@ def create_map(state: UIState) -> MapHandle:
                             return compute_scales(metrics), None, references, reference_error
                         except (ValueError, KeyError, OverflowError) as error:
                             return None, f"Автоэталоны не вычислены: {error}", references, reference_error
-                    try:
-                        scales, scale_error, easy_refs, easy_error = await asyncio.to_thread(evaluate_p0)
-                    except (ValueError, KeyError, OverflowError) as error:
-                        complexity_error = str(error)
+                    scales, scale_error, easy_refs, easy_error = await asyncio.to_thread(evaluate_p0)
                 if (state.endpoint_a, state.endpoint_b, state.config) != (start, end, app_config):
                     finish()
                     return
@@ -531,8 +528,7 @@ def create_map(state: UIState) -> MapHandle:
                 if result.error is None:
                     population_layers.extend(render_population(map_element, result.population, roads))
                     set_route_visibility(population_layers)
-                if (result.error is not None or complexity_error is not None
-                        or scale_error is not None or easy_error is not None):
+                if result.error is not None or scale_error is not None or easy_error is not None:
                     set_error(True)
                 if state.refresh_normalization is not None:
                     state.refresh_normalization()

@@ -1,6 +1,5 @@
 """Основная страница GARoute и неблокирующий запуск расчёта."""
 
-import asyncio
 from dataclasses import dataclass
 
 from nicegui import background_tasks, ui
@@ -14,6 +13,7 @@ from interface.controls import (
 from interface.map_view import MapHandle, create_map, set_map_mode
 from interface.results import build_results_panel
 from interface.run_state import apply_run_completion, start_run
+from interface.errors import run_worker
 from algorithm.genetic.evolution import RunResult, run_evolution
 from algorithm.genetic.initialization import PopulationResult
 
@@ -122,10 +122,12 @@ def _build_left_panel(state: UIState, open_results) -> None:
                     state.run_error = error
                     refresh_run()
                     return
-                try:
-                    outcome = await asyncio.to_thread(run_evolution, handle.run_input)
-                except Exception as error:
-                    outcome = RunResult("failed", "worker_error", (), None, None, str(error))
+                outcome = await run_worker(
+                    run_evolution, handle.run_input,
+                    recover=lambda error: RunResult("failed", "worker_error", (), None, None, str(error)),
+                )
+                if outcome is None:
+                    outcome = RunResult("failed", "worker_error", (), None, None, "Worker failed")
                 if apply_run_completion(state, handle.run_id, outcome) and outcome.status == "completed":
                     open_results()
 
