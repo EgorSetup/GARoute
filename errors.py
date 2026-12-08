@@ -31,12 +31,6 @@ def recover(operation: Callable[[], T],
         return fallback(error)
 
 
-def raise_as(error: Exception, error_type: type[Exception], message: str):
-    """Преобразовать системную ошибку в сообщение приложения."""
-
-    raise error_type(message) from error
-
-
 # Фоновые задачи и единое состояние страницы.
 async def run_worker(operation: Callable[..., T], *args: object,
                      recover_with: Callable[[Exception], T | None],

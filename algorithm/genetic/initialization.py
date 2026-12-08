@@ -9,7 +9,7 @@ from typing import Callable, Hashable, Mapping, Sequence
 from algorithm.genetic.validation import validate_route
 from algorithm.models import EdgeId, EligibilityReport, GAConfig, Route, RouteContext
 from data.road_graph import find_connector
-from errors import recover, raise_as
+from errors import recover
 
 
 WeightStrategy = Callable[[EdgeId, Mapping[str, object], Random], float]
@@ -22,15 +22,12 @@ def production_weight_strategy(strength: float) -> WeightStrategy:
         raise ValueError("random weight strength must be positive and finite")
 
     def weight(edge: EdgeId, attributes: Mapping[str, object], rng: Random) -> float:
-        length = recover(
-            lambda: float(attributes["length"]), (KeyError, TypeError, ValueError),
-            lambda error: raise_as(error, ValueError, "Длина ребра должна быть задана в метрах"),
-        )
+        length = float(attributes["length"])
         if not isfinite(length) or length <= 0:
-            raise ValueError("edge length must be positive and finite")
+            raise ValueError
         result = length * 2 ** rng.uniform(-strength, strength)
         if not isfinite(result) or result <= 0:
-            raise ValueError("edge weight must be positive and finite")
+            raise ValueError
         return result
 
     return weight
@@ -61,10 +58,7 @@ def _minimum_valid_route(context: RouteContext) -> Route | None:
     """Найти допустимый кратчайший путь между точками."""
 
     def by_length(edge: EdgeId, attributes: Mapping[str, object]) -> float:
-        return recover(
-            lambda: float(attributes["length"]), (KeyError, TypeError, ValueError),
-            lambda error: raise_as(error, ValueError, "Длина ребра должна быть задана в метрах"),
-        )
+        return float(attributes["length"])
 
     return find_connector(context.start, context.end, context, Random(0), weight=by_length, complete=True)
 

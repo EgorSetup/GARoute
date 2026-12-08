@@ -15,9 +15,6 @@ from shapely.geometry import LineString
 from algorithm.models import EdgeId, RoadEdge, Route, RouteContext
 from data.osm_loader import RoadData as RawRoadData
 from data.restrictions import is_turn_allowed
-from errors import recover, raise_as
-
-
 EdgeWeight = Callable[[EdgeId, Mapping[str, object]], float]
 _SPEED_PATTERN = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*(km/h|kmh|kph|mph)?\s*$", re.IGNORECASE)
 _GEOD = Geod(ellps="WGS84")
@@ -54,13 +51,9 @@ def _speed_kph(value: object) -> float | None:
 
 def _node_lonlat(graph: nx.MultiDiGraph, node: Hashable) -> tuple[float, float]:
     attrs = graph.nodes[node]
-    point = recover(
-        lambda: (float(attrs["x"]), float(attrs["y"])),
-        (KeyError, TypeError, ValueError),
-        lambda error: raise_as(error, ValueError, f"У узла {node!r} некорректные координаты"),
-    )
+    point = (float(attrs["x"]), float(attrs["y"]))
     if not all(isfinite(value) for value in point):
-        raise ValueError(f"node {node!r} has no finite lon/lat")
+        raise ValueError
     return point
 
 
@@ -115,12 +108,9 @@ def build_road_data(raw: RawRoadData, *, urban_context: bool = False) -> Normali
         if raw_length is None:
             length_m = abs(_GEOD.line_length(*zip(*geometry)))
         else:
-            length_m = recover(
-                lambda: float(raw_length), (TypeError, ValueError),
-                lambda error: raise_as(error, ValueError, f"У ребра {edge_id!r} некорректная длина"),
-            )
+            length_m = float(raw_length)
         if not isfinite(length_m) or length_m <= 0:
-            raise ValueError(f"edge {edge_id!r} has nonpositive length")
+            raise ValueError
         raw_speed = _selected_speed(attrs)
         speed_kph = _speed_kph(raw_speed)
         symbolic = {"RU:urban": 60.0, "RU:living_street": 20.0}
