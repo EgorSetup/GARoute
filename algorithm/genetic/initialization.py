@@ -69,15 +69,6 @@ def _minimum_valid_route(context: RouteContext) -> Route | None:
     return find_connector(context.start, context.end, context, Random(0), weight=by_length, complete=True)
 
 
-def minimum_valid_length(context: RouteContext) -> float | None:
-    """Найти только длину кратчайшего допустимого пути, не особь P0."""
-
-    route = _minimum_valid_route(context)
-    if route is None:
-        return None
-    return fsum(float(context.graph[u][v][key]["length"]) for u, v, key in route.edges)
-
-
 def check_initial_length(route_length_m: float, policy: InitialLengthPolicy) -> bool:
     """Проверить L≤k_init·L_min в метрах, не меняя маршрут."""
 

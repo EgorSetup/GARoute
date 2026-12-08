@@ -30,14 +30,14 @@ def test_endpoint_change_applies_without_dialog() -> None:
     state = state_with_roads()
     request_condition_change(state, select_endpoint(state, "A", 1))
     request_condition_change(state, select_endpoint(state, "B", 3))
-    state.run_results.append(object())
+    state.saved_runs.append(object())
     state.initial_population = object()
     cleared = []
     state.clear_population_layers = lambda: cleared.append(True)
     change = select_endpoint(state, "B", 4)
     request_condition_change(state, change)
     assert state.pending_change is None
-    assert state.endpoint_b == 4 and len(state.run_results) == 1
+    assert state.endpoint_b == 4 and len(state.saved_runs) == 1
     assert state.initial_population is None and cleared == [True]
 
 

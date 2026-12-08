@@ -10,7 +10,6 @@ from algorithm.genetic.initialization import (
     check_initial_length,
     generate_candidate,
     generate_initial_population,
-    minimum_valid_length,
     production_weight_strategy,
     route_signature,
 )
@@ -72,15 +71,12 @@ def test_invalid_weight_and_range(route_context: RouteContext) -> None:
 
 
 def test_initial_length_boundary(route_context: RouteContext) -> None:
-    minimum = minimum_valid_length(route_context)
-    assert minimum == 3
-    assert check_initial_length(9, InitialLengthPolicy(minimum, GAConfig().initial_length_factor))
+    assert check_initial_length(9, InitialLengthPolicy(3, GAConfig().initial_length_factor))
 
 
 def test_initial_length_rejected(route_context: RouteContext) -> None:
-    minimum = minimum_valid_length(route_context)
-    assert not check_initial_length(9.01, InitialLengthPolicy(minimum))
-    assert check_initial_length(5, InitialLengthPolicy(minimum))
+    assert not check_initial_length(9.01, InitialLengthPolicy(3))
+    assert check_initial_length(5, InitialLengthPolicy(3))
 
 
 def test_initial_reference_invalid(route_context: RouteContext) -> None:
@@ -91,7 +87,8 @@ def test_initial_reference_invalid(route_context: RouteContext) -> None:
     assert not check_initial_length(True, InitialLengthPolicy(3))
     assert not check_initial_length(5, InitialLengthPolicy(1e308, 3))
     context = replace(route_context, closed_edges=frozenset(route_context.graph.edges(keys=True)))
-    assert minimum_valid_length(context) is None
+    result = generate_initial_population(context, GAConfig(), Random(0), by_length)
+    assert result.population == ()
 
 
 def test_fixed_population_size(route_context: RouteContext) -> None:

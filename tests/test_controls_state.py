@@ -67,7 +67,7 @@ def test_settings_reset_preserves_map_conditions_and_confirms_results() -> None:
     apply_setting_change(state, propose_fitness_change(state, "preset", "custom"))
     apply_setting_change(state, propose_fitness_change(state, "weights", (20, 30, 50)))
     state.initial_population = object()
-    state.run_results.append(object())
+    state.saved_runs.append(object())
 
     request_condition_change(state, propose_settings_reset(state))
     assert state.pending_change is None
@@ -78,7 +78,7 @@ def test_settings_reset_preserves_map_conditions_and_confirms_results() -> None:
     assert state.segment_levels == {"road": 3}
     assert state.layer_visibility["map"] is False
     assert state.initial_population is None
-    assert len(state.run_results) == 1
+    assert len(state.saved_runs) == 1
 
 
 def test_mutation_choice() -> None:

@@ -37,7 +37,7 @@ def test_single_run_frozen_inputs_and_stale_completion_ignored(route_context: Ro
     state.refresh_playback = lambda: refreshed.append(state.generation_index)
     state.refresh_charts = lambda: refreshed.append(len(state.generation_history))
     assert apply_run_completion(state, handle.run_id, outcome)
-    assert state.run_status == "completed" and len(state.run_results) == 1
+    assert state.run_status == "completed" and len(state.saved_runs) == 1
     assert len(state.generation_history) == len(outcome.history)
     assert state.generation_index == 0
     assert refreshed == [0, len(outcome.history)]
@@ -49,7 +49,7 @@ def test_failure_not_success(route_context: RouteContext) -> None:
     failure = replace(run_evolution(handle.run_input), status="failed",
                       stop_reason="generation_failed", error="attempts_exhausted")
     assert apply_run_completion(state, handle.run_id, failure)
-    assert state.run_results == [] and state.generation_history == []
+    assert state.saved_runs == [] and state.generation_history == []
     assert state.run_error == "attempts_exhausted"
 
 

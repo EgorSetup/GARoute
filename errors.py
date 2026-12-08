@@ -61,12 +61,6 @@ def raise_as(error: Exception, error_type: type[Exception], message: str):
     raise error_type(message) from error
 
 
-def russian_detail(_error: Exception) -> str:
-    """Скрыть технический текст исключения в сообщении приложения."""
-
-    return "Не удалось обработать дорожные данные"
-
-
 # Фоновые задачи и единое состояние страницы.
 async def run_worker(operation: Callable[..., T], *args: object,
                      recover_with: Callable[[Exception], T | None],

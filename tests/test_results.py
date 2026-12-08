@@ -46,7 +46,7 @@ def test_presets_accumulate(route_context: RouteContext) -> None:
     first = completed(state)
     switch_preset(state, "fast")
     second = completed(state)
-    assert first != second and len(state.saved_runs) == len(state.run_results) == 2
+    assert first != second and len(state.saved_runs) == 2
     assert [run.config.fitness.preset for run in state.saved_runs] == ["short", "fast"]
     assert state.saved_runs[0].outcome.history[0].population[0].route == state.saved_runs[1].outcome.history[0].population[0].route
     assert state.saved_runs[0].outcome.scales == state.saved_runs[1].outcome.scales == state.base_scales

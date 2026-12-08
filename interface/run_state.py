@@ -68,7 +68,6 @@ def delete_saved_run(state: UIState, run_id: str) -> bool:
         state.saved_runs.remove(record)
     if state.selected_run_id == run_id:
         state.selected_run_id = None
-        state.latest_run = None
         state.generation_history = []
         state.generation_index = 0
         state.run_status = "idle"
@@ -138,8 +137,6 @@ def start_run(state: UIState) -> tuple[RunHandle | None, str | None]:
     if (state.routing_graph is None or state.normalized_roads is None
             or state.endpoint_a is None or state.endpoint_b is None):
         return None, "Дорожный граф или точки A/B не готовы"
-    if len(population.population) != state.config.ga.population_size:
-        return None, "Размер P0 не совпадает с N"
     condition_key = build_condition_key(state)
     run_input = build_run_snapshot(state)
     if not all_required_speeds_known(
@@ -169,10 +166,7 @@ def apply_run_completion(state: UIState, run_id: str, outcome: RunResult) -> boo
     state.active_condition_key = None
     state.run_status = outcome.status
     state.run_error = outcome.error
-    state.latest_run = outcome
     if outcome.status == "completed":
-        state.run_results.append(outcome)
-        del state.run_results[:-10]
         if isinstance(run_input, RunInput):
             append_run_result(state, run_id, run_input, outcome, condition_key)
             if state.series_condition_key is None:
@@ -227,7 +221,6 @@ def select_run(state: UIState, run_id: str) -> bool:
     if record is None:
         return False
     state.selected_run_id = run_id
-    state.latest_run = record.outcome
     state.run_status = "completed"
     state.run_error = None
     state.generation_history = list(record.outcome.history)

@@ -71,7 +71,6 @@ class UIState:
     graph_load_failed: bool = False
     ui_error: bool = False
     generation_index: int = 0
-    run_results: list[object] = field(default_factory=list)
     saved_runs: list[object] = field(default_factory=list)
     run_store: object | None = None
     displayed_run_id: str | None = None
@@ -86,7 +85,6 @@ class UIState:
     series_condition_key: ConditionKey | None = None
     run_status: str = "idle"
     run_error: str | None = None
-    latest_run: object | None = None
     refresh_run: Callable[[], None] | None = None
     refresh_runs: Callable[[], None] | None = None
     refresh_run_overlays: Callable[[], None] | None = None

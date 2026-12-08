@@ -46,7 +46,7 @@ def test_change_preserves_cards_and_clears_current(route_context: RouteContext, 
     assert not request_condition_change(state, change).errors
     assert state.pending_change is None
     assert tuple(state.saved_runs) == saved
-    assert len(state.run_results) == 2 and state.generation_history
+    assert len(state.saved_runs) == 2 and state.generation_history
     assert state.selected_run_id == saved[-1].run_id
     if kind in ("endpoint_a", "endpoint_b", "traffic", "ga"):
         assert state.base_population is None

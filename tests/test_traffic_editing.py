@@ -59,27 +59,27 @@ def test_close_reopen() -> None:
 
 def test_traffic_edit_applies_immediately() -> None:
     state = editable_state()
-    state.run_results.append(object())
+    state.saved_runs.append(object())
     edit(state, 1)
     assert state.pending_change is None
     assert state.segment_levels == {"s0": 2} and state.traffic_levels[EDGE] == 2
-    assert len(state.run_results) == 1
+    assert len(state.saved_runs) == 1
     assert state.routing_graph[1][2][0]["car_access"] is True
 
 
 def test_reset_is_immediate() -> None:
     state = editable_state()
     edit(state, 1)
-    state.run_results.append(object())
+    state.saved_runs.append(object())
     result = request_condition_change(state, reset_traffic(state))
     assert not result.errors and state.pending_change is None
     assert state.segment_levels == {} and state.traffic_levels[EDGE] == 1
-    assert len(state.run_results) == 1 and state.pending_change is None
+    assert len(state.saved_runs) == 1 and state.pending_change is None
 
 
 def test_edit_preserves_current_results() -> None:
     state = editable_state()
-    state.run_results.append(object())
+    state.saved_runs.append(object())
     edit(state, 1)
     assert state.segment_levels == {"s0": 2}
-    assert len(state.run_results) == 1
+    assert len(state.saved_runs) == 1
