@@ -11,7 +11,6 @@ from interface.controls import (
     propose_penalty_change,
     propose_settings_reset,
     apply_condition_change,
-    validate_scales,
 )
 from config import default_config, penalty_catalog
 from interface.layout import run_indicator_text
@@ -152,10 +151,8 @@ def test_switch_preset_refreshes_state_without_clearing_population() -> None:
 def test_manual_scales_positive() -> None:
     state = UIState()
     assert apply_setting_change(state, propose_fitness_change(state, "normalization_mode", "manual"))
-    assert not validate_scales((600, 3000, 20)).errors
-    for values in ((0, 3000, 20), (float("inf"), 3000, 20), (600, -1, 20)):
-        assert validate_scales(values).errors
-    assert propose_fitness_change(state, "time_reference_s", 0).errors
+    for value in (0, float("inf"), -1):
+        assert propose_fitness_change(state, "time_reference_s", value).errors
     assert apply_setting_change(state, propose_fitness_change(state, "time_reference_s", 600))
     assert state.config.fitness.time_reference_s == 600
     assert state.config.fitness.length_reference_m is None

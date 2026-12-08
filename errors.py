@@ -11,14 +11,8 @@ T = TypeVar("T")
 class OSMLoadError(RuntimeError):
     """Ошибка, возникшая при загрузке дорожных данных OSM."""
 
-    def __init__(self, kind: str, message: str):
-        self.kind = kind
-        self.detail = message
-        super().__init__(message)
-
-
-def osm_error(error: Exception, kind: str, message: str):
-    raise OSMLoadError(kind, message) from error
+def osm_error(error: Exception, message: str):
+    raise OSMLoadError(message) from error
 
 
 # Общий перехват ожидаемого исключения с доменным результатом.

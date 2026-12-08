@@ -1,30 +1,19 @@
 """Основная страница GARoute и неблокирующий запуск расчёта."""
 
-from dataclasses import dataclass
-
 from nicegui import background_tasks, ui
-from nicegui.elements.tabs import TabPanels, Tabs
+from nicegui.elements.tabs import Tabs
 
 from interface.controls import (
     UIState, ChangeProposal, build_fitness_controls, build_ga_controls,
     build_normalization_controls, build_penalty_controls,
     propose_settings_reset, apply_condition_change,
 )
-from interface.map_view import MapHandle, create_map, set_map_mode
+from interface.map_view import create_map, set_map_mode
 from interface.results import build_results_panel
 from interface.run_state import apply_run_completion, start_run
 from errors import run_worker
 from algorithm.genetic.evolution import RunResult, run_evolution
 from algorithm.genetic.initialization import PopulationResult
-
-
-@dataclass(slots=True)
-class ViewHandles:
-    """Ссылки на карту и вкладки страницы."""
-
-    map_view: MapHandle
-    tabs: Tabs
-    panels: TabPanels
 
 
 STYLE = """
@@ -116,10 +105,9 @@ def _build_left_panel(state: UIState, open_results) -> None:
                 }
         with ui.element("section").classes("panel-section"):
             async def calculate() -> None:
-                handle, error = start_run(state)
+                handle = start_run(state)
                 if handle is None:
                     state.run_status = "failed"
-                    state.run_error = error
                     refresh_run()
                     return
                 outcome = await run_worker(
@@ -127,10 +115,7 @@ def _build_left_panel(state: UIState, open_results) -> None:
                     recover_with=lambda _: None,
                 )
                 if outcome is None:
-                    outcome = RunResult(
-                        "failed", "worker_error", (), None, None,
-                        "Не удалось выполнить фоновую задачу",
-                    )
+                    outcome = RunResult("failed", (), None, None)
                 if apply_run_completion(state, handle.run_id, outcome) and outcome.status == "completed":
                     open_results()
 
@@ -198,7 +183,7 @@ def _build_left_panel(state: UIState, open_results) -> None:
             state.refresh_traffic_controls = refresh_reset
 
 
-def _build_right_panel(state: UIState) -> tuple[Tabs, TabPanels, object]:
+def _build_right_panel(state: UIState) -> tuple[Tabs, object]:
     with ui.element("aside").classes("side-panel right-panel"):
         def regenerate_population() -> None:
             if (state.endpoint_a is not None and state.endpoint_b is not None
@@ -216,7 +201,7 @@ def _build_right_panel(state: UIState) -> tuple[Tabs, TabPanels, object]:
         with ui.tabs().classes("w-full") as tabs:
             settings = ui.tab("Настройки")
             results = ui.tab("Результаты")
-        with ui.tab_panels(tabs, value=settings, keep_alive=True).classes("w-full") as panels:
+        with ui.tab_panels(tabs, value=settings, keep_alive=True).classes("w-full"):
             with ui.tab_panel(settings).classes("tab-content"):
                 settings_content = ui.column().classes("w-full").style("gap:0")
                 def render_settings() -> None:
@@ -234,10 +219,10 @@ def _build_right_panel(state: UIState) -> tuple[Tabs, TabPanels, object]:
                 )
             with ui.tab_panel(results).classes("tab-content"):
                 build_results_panel(state)
-    return tabs, panels, results
+    return tabs, results
 
 
-def build_layout(state: UIState) -> ViewHandles:
+def build_layout(state: UIState) -> None:
     """Собрать страницу приложения с картой и панелями."""
 
     ui.add_head_html(STYLE)
@@ -247,12 +232,11 @@ def build_layout(state: UIState) -> ViewHandles:
             _build_left_panel(
                 state, lambda: tabs_holder["tabs"].set_value(tabs_holder["results"]),
             )
-            map_view = create_map(state)
-            tabs, panels, results = _build_right_panel(state)
+            create_map(state)
+            tabs, results = _build_right_panel(state)
             tabs_holder["tabs"] = tabs
             tabs_holder["results"] = results
             tabs.on_value_change(
                 lambda event: state.refresh_charts()
                 if event.value == results and state.refresh_charts is not None else None,
             )
-    return ViewHandles(map_view=map_view, tabs=tabs, panels=panels)

@@ -23,8 +23,8 @@ def test_initial_population_rng_and_ui_snapshot(route_context: RouteContext) -> 
     assert first == second
     state = prepared_state(route_context)
     state.initial_population = first
-    handle, error = start_run(state)
-    assert error is None and handle.run_input.initial_population == first.population
+    handle = start_run(state)
+    assert handle is not None and handle.run_input.initial_population == first.population
     assert not hasattr(handle.run_input.config.ga, "seed")
 
 

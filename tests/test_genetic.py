@@ -65,7 +65,7 @@ def test_common_vertex(route_context: RouteContext) -> None:
     context, a, b = parents_for_splice(route_context)
     outcome = crossover(a, b, context, Random(1))
     assert outcome.route == Route(((1, 2, 0), (2, 5, 0), (5, 4, 0), (4, 6, 0)))
-    assert outcome.attempted and outcome.changed and outcome.rejected_count == 0
+    assert outcome.changed
 
 
 def test_no_common_internal_vertex(route_context: RouteContext) -> None:
@@ -73,8 +73,7 @@ def test_no_common_internal_vertex(route_context: RouteContext) -> None:
     b = Individual(Route(((1, 4, 0), (4, 6, 0))), 5)
     outcome = crossover(a, b, route_context, Random(0))
     assert outcome.route == a.route
-    assert not outcome.attempted and not outcome.changed
-    assert outcome.reason == "no_common_internal_vertex"
+    assert not outcome.changed
 
 
 def test_forbidden_splice(route_context: RouteContext) -> None:
@@ -82,8 +81,7 @@ def test_forbidden_splice(route_context: RouteContext) -> None:
     rules = TurnRules(context.turn_rules.forbidden | {((2, 5, 0), (5, 4, 0))})
     outcome = crossover(a, b, replace(context, turn_rules=rules), Random(1))
     assert outcome.route == a.route
-    assert outcome.attempted and not outcome.changed and outcome.rejected_count == 1
-    assert outcome.reason == "all_splices_invalid"
+    assert not outcome.changed
 
 
 def test_crossover_cycle(route_context: RouteContext) -> None:
@@ -96,7 +94,7 @@ def test_crossover_cycle(route_context: RouteContext) -> None:
     b = Individual(Route(((1, 3, 0), (3, 5, 0), (5, 2, 0), (2, 6, 0))), 4)
     outcome = crossover(a, b, context, Random(0))
     assert outcome.route == a.route
-    assert outcome.rejected_count == 2 and not outcome.changed
+    assert not outcome.changed
 
 
 def test_parents_unchanged(route_context: RouteContext) -> None:

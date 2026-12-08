@@ -60,7 +60,6 @@ class EligibilityReport:
     """Результат проверки пригодности маршрута."""
 
     eligible: bool
-    reasons: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,7 +70,6 @@ class Individual:
     j: float
     metrics: RouteMetrics | None = None
     eligible: bool = True
-    eligibility_reasons: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,7 +81,6 @@ class GenerationEvent:
     child_index: int | None = None
     changed: bool = False
     accepted: bool | None = None
-    reasons: tuple[str, ...] = ()
     origin: str | None = None
 
 
@@ -92,10 +89,7 @@ class OperatorOutcome:
     """Результат работы генетического оператора."""
 
     route: Route
-    attempted: bool
     changed: bool
-    rejected_count: int = 0
-    reason: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,23 +157,6 @@ class AppConfig:
 
     ga: GAConfig
     fitness: FitnessConfig
-
-
-@dataclass(frozen=True, slots=True)
-class ConditionKey:
-    """Ключ общих условий сравниваемых запусков."""
-
-    graph_version: int
-    graph_identity: int | None
-    endpoints: tuple[Hashable | None, Hashable | None]
-    forbidden_turns: frozenset[tuple[EdgeId, EdgeId]]
-    traffic_levels: tuple[tuple[EdgeId, int], ...]
-    segment_levels: tuple[tuple[str, int], ...]
-    ga: GAConfig
-    penalties: tuple[float, ...] | None
-    normalization: tuple[str | None, float | None, float | None, float | None]
-    easy_limits: tuple[float | None, float | None]
-    custom_weights: tuple[float, float, float] | None
 
 
 @dataclass(frozen=True, slots=True)

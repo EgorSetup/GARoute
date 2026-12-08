@@ -28,15 +28,15 @@ def roads() -> NormalizedRoadData:
 
 
 def frame() -> tuple[GenerationSnapshot, GenerationSnapshot]:
-    stats = OperationStats(0, 0, 0, 0, 0, 2, 1, 1, (("invalid", 1),))
+    stats = OperationStats(0, 0, 2, 1)
     first = Individual(Route((FIRST,)), 1, RouteMetrics(100, 10, 0))
     second = Individual(Route((SECOND,)), 2, RouteMetrics(100, 10, 0))
     previous = GenerationSnapshot((first, second), 0, stats, (), 0)
     events = (
-        GenerationEvent("admission", (1,), 0, True, True, (), "mutation"),
-        GenerationEvent("elite", (0,), 1, False, True, (), "elite"),
+        GenerationEvent("admission", (1,), 0, True, True, "mutation"),
+        GenerationEvent("elite", (0,), 1, False, True, "elite"),
         GenerationEvent("retired", (1,), origin="retired"),
-        GenerationEvent("admission", (0,), accepted=False, reasons=("invalid",)),
+        GenerationEvent("admission", (0,), accepted=False),
     )
     current = GenerationSnapshot((first, second), 0, stats, events, 1)
     return current, previous

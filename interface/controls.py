@@ -8,13 +8,12 @@ import networkx as nx
 from nicegui import ui
 from nicegui.elements.number import Number
 
-from algorithm.evaluation.normalization import NormalizationScales, validate_manual_scales
-from algorithm.models import AppConfig, ConditionKey, EasyReferences, RouteContext, ValidationReport
+from algorithm.evaluation.normalization import NormalizationScales
+from algorithm.models import AppConfig, EasyReferences, RouteContext
 from config import (
     EASY_DELTA_MAX, PRESET_WEIGHTS, default_config, penalty_catalog, validate_config,
     working_penalty_defaults,
 )
-from data.osm_loader import RoadData
 from data.restrictions import TurnRules, apply_access_to_graph
 from data.road_graph import NormalizedRoadData, check_reachability
 from data.traffic import SegmentCollection, assign_edge_levels
@@ -29,7 +28,6 @@ class UIState:
     graph_loaded: bool = False
     graph_loading: bool = False
     graph_version: int = 0
-    road_data: RoadData | None = None
     normalized_roads: NormalizedRoadData | None = None
     routing_graph: nx.MultiDiGraph | None = None
     traffic_segments: SegmentCollection | None = None
@@ -53,7 +51,6 @@ class UIState:
     base_population: object | None = None
     base_scales: NormalizationScales | None = None
     initial_population_running: bool = False
-    initial_population_preset: str | None = None
     initial_scales: NormalizationScales | None = None
     initial_scale_error: str | None = None
     easy_references: EasyReferences | None = None
@@ -81,14 +78,10 @@ class UIState:
     selected_run_id: str | None = None
     active_run_id: str | None = None
     active_run_input: object | None = None
-    active_condition_key: ConditionKey | None = None
-    series_condition_key: ConditionKey | None = None
     run_status: str = "idle"
-    run_error: str | None = None
     refresh_run: Callable[[], None] | None = None
     refresh_runs: Callable[[], None] | None = None
     refresh_run_overlays: Callable[[], None] | None = None
-    highlighted_route_ids: set[str] = field(default_factory=set)
 
 
 @dataclass(frozen=True, slots=True)
@@ -254,12 +247,8 @@ def apply_condition_change(state: UIState, change: ChangeProposal) -> ChangeProp
 
     state.displayed_run_id = None
     state.active_run_input = None
-    state.active_condition_key = None
-    state.series_condition_key = None
     state.run_status = "idle"
-    state.run_error = None
     state.ui_error = False
-    state.highlighted_route_ids.clear()
     if state.show_generation_frame is not None:
         state.show_generation_frame(None)
     state.initial_population = None
@@ -270,7 +259,6 @@ def apply_condition_change(state: UIState, change: ChangeProposal) -> ChangeProp
     ):
         state.base_population = None
     state.base_scales = None
-    state.initial_population_preset = None
     state.initial_scales = None
     state.initial_scale_error = None
     state.easy_references = None
@@ -351,23 +339,10 @@ def select_endpoint(state: UIState, endpoint: str, node: object) -> ChangePropos
     if start is not None and end is not None:
         if start == end:
             return ChangeProposal(f"endpoint_{endpoint.lower()}", node, None, ("A и B должны быть разными вершинами",))
-        accessible = nx.subgraph_view(
-            graph, filter_edge=lambda u, v, key: graph[u][v][key].get("car_access") is True,
-        )
-        if not nx.has_path(accessible, start, end):
-            return ChangeProposal(f"endpoint_{endpoint.lower()}", node, None, ("Между A и B нет направленного проезда",))
         context = RouteContext(graph, start, end, state.turn_rules)
-        if not check_reachability(start, end, context).reachable:
-            return ChangeProposal(f"endpoint_{endpoint.lower()}", node, None, ("Проезд между A и B запрещён правилами поворотов",))
+        if not check_reachability(start, end, context):
+            return ChangeProposal(f"endpoint_{endpoint.lower()}", node, None, ("Между A и B нет допустимого проезда",))
     return ChangeProposal(f"endpoint_{endpoint.lower()}", node, state.config)
-
-
-def validate_scales(values: tuple[object, object, object]) -> ValidationReport:
-    """Проверить три эталона нормализации."""
-
-    if len(values) != 3:
-        return ValidationReport(errors=("Нужны три эталона",))
-    return validate_manual_scales(NormalizationScales(*values))
 
 
 def propose_fitness_change(state: UIState, key: str, value: object) -> ChangeProposal:

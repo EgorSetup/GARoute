@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-from dataclasses import dataclass
 from functools import lru_cache
 from math import isfinite
 from random import Random
@@ -18,7 +17,7 @@ from algorithm.genetic.initialization import (
     PopulationResult, generate_initial_population, production_weight_strategy,
 )
 from algorithm.evaluation.penalties import (
-    PenaltyPolicy, calculate_complexity, calculate_penalties, extract_penalty_events,
+    PenaltyPolicy, calculate_penalties, extract_penalty_events,
 )
 from algorithm.evaluation.fitness import (
     TimeModel, calculate_length, calculate_travel_time, compute_easy_references,
@@ -58,13 +57,6 @@ def set_map_mode(state: UIState, mode: str) -> bool:
     return True
 
 
-@dataclass(slots=True)
-class MapHandle:
-    """Карта и её основные слои."""
-
-    element: Leaflet
-
-
 def snap_to_node(coords: tuple[float, float], graph: nx.MultiDiGraph, endpoint: str) -> object | None:
     """Найти ближайшую дорожную вершину к точке на карте."""
 
@@ -100,7 +92,7 @@ def _prepare_roads(segment_length: float):
     (normalized, graph, turn_rules,
      segments, defaults, levels) = recover(
         prepare, (ValueError,),
-        lambda error: osm_error(error, "format", "Не удалось подготовить дорожные данные"),
+        lambda error: osm_error(error, "Не удалось подготовить дорожные данные"),
     )
     return raw, normalized, graph, turn_rules, segments, defaults, levels
 
@@ -175,7 +167,7 @@ def render_frame(map_element: Leaflet, snapshot: GenerationSnapshot,
     return existing_layers
 
 
-def create_map(state: UIState) -> MapHandle:
+def create_map(state: UIState) -> None:
     """Создать карту дорог с точками A и B."""
 
     with ui.element("div").classes("map-stage"):
@@ -304,7 +296,6 @@ def create_map(state: UIState) -> MapHandle:
                 map_element.remove_layer(layer)
             population_layers.clear()
             state.initial_population = None
-            state.initial_population_preset = None
             state.initial_scales = None
             state.initial_scale_error = None
             state.easy_references = None
@@ -387,7 +378,6 @@ def create_map(state: UIState) -> MapHandle:
                     return
                 (road_data, normalized, graph, turn_rules,
                  segments, defaults, levels) = prepared
-                state.road_data = road_data
                 state.normalized_roads = normalized
                 state.routing_graph = graph
                 state.turn_rules = turn_rules
@@ -497,8 +487,8 @@ def create_map(state: UIState) -> MapHandle:
                 scale_error = None
                 easy_refs = None
                 easy_error = None
-                if (len(result.population) == config.population_size
-                        and app_config.fitness.penalties is not None):
+                complete = len(result.population) == config.population_size
+                if complete and app_config.fitness.penalties is not None:
                     def evaluate_p0():
                         policy = PenaltyPolicy(roads.edges)
                         references = recover(
@@ -511,10 +501,10 @@ def create_map(state: UIState) -> MapHandle:
                             metrics = tuple(RouteMetrics(
                                 calculate_length(route, context, time_model),
                                 calculate_travel_time(route, context, time_model),
-                                calculate_complexity(calculate_penalties(
+                                calculate_penalties(
                                     extract_penalty_events(route, context, policy),
                                     app_config.fitness.penalties,
-                                )),
+                                ),
                             ) for route in result.population)
                             return compute_scales(metrics)
 
@@ -530,12 +520,10 @@ def create_map(state: UIState) -> MapHandle:
                 clear_population()
                 state.initial_population = result
                 state.base_scales = scales
-                state.initial_population_preset = None
                 state.initial_scales = scales
                 state.initial_scale_error = scale_error
                 state.easy_references = easy_refs
                 state.easy_reference_error = easy_error
-                complete = len(result.population) == config.population_size
                 if complete:
                     population_layers.extend(render_population(map_element, result.population, roads))
                     set_route_visibility(population_layers)
@@ -578,5 +566,3 @@ def create_map(state: UIState) -> MapHandle:
                     await show_initial_population()
 
         map_element.on("map-click", on_real_map)
-
-    return MapHandle(element=map_element)

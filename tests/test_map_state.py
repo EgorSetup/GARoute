@@ -44,5 +44,5 @@ def test_same_or_unreachable_pair_is_rejected() -> None:
     state = state_with_roads()
     apply_condition_change(state, select_endpoint(state, "A", 3))
     assert "разными" in select_endpoint(state, "B", 3).errors[0]
-    assert "нет направленного проезда" in select_endpoint(state, "B", 4).errors[0]
+    assert "нет допустимого проезда" in select_endpoint(state, "B", 4).errors[0]
     assert state.endpoint_b is None

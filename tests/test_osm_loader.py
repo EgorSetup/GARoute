@@ -46,14 +46,14 @@ def test_network_error(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(osm_loader.ox, "graph_from_bbox", unavailable)
     with pytest.raises(osm_loader.OSMLoadError) as error:
         osm_loader.load_road_network(cache_dir=tmp_path)
-    assert error.value.kind == "network"
+    assert str(error.value) == "Не удалось загрузить дорожный граф OSM"
 
 
 def test_empty_area(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(osm_loader.ox, "graph_from_bbox", lambda *args, **kwargs: nx.MultiDiGraph())
     with pytest.raises(osm_loader.OSMLoadError) as error:
         osm_loader.load_road_network(cache_dir=tmp_path)
-    assert error.value.kind == "empty"
+    assert str(error.value) == "В выбранной области нет автомобильных дорог"
 
 
 def test_relation_format_error(monkeypatch, tmp_path) -> None:
@@ -72,7 +72,7 @@ def test_relation_format_error(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(osm_loader.requests, "Session", Session)
     with pytest.raises(osm_loader.OSMLoadError) as error:
         osm_loader.load_road_network(cache_dir=tmp_path)
-    assert error.value.kind == "format"
+    assert str(error.value) == "Ответ OSM с ограничениями имеет неверный формат"
 
 
 def test_raw_relations_are_deduplicated_across_tiles(monkeypatch) -> None:

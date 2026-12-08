@@ -13,7 +13,7 @@ from algorithm.evaluation.fitness import (
 )
 from algorithm.evaluation.normalization import NormalizationScales, compute_scales, validate_manual_scales
 from algorithm.evaluation.penalties import (
-    PenaltyPolicy, calculate_complexity, calculate_penalties, extract_penalty_events,
+    PenaltyPolicy, calculate_penalties, extract_penalty_events,
 )
 from algorithm.genetic.crossover import crossover
 from algorithm.genetic.initialization import production_weight_strategy, route_signature
@@ -40,33 +40,20 @@ class GenerationContext:
 
 @dataclass(frozen=True, slots=True)
 class GenerationResult:
-    """Новое поколение, счётчики операций и причина отказа."""
+    """Новое поколение и события его построения."""
 
     population: tuple[Individual, ...]
-    accepted_count: int
-    attempts: int
-    rejections: tuple[tuple[str, int], ...]
-    crossover_attempts: int
-    crossover_changes: int
-    mutation_attempts: int
-    mutation_changes: int
-    error: str | None = None
     events: tuple[GenerationEvent, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
 class OperationStats:
-    """Счётчики попыток и операций одного поколения."""
+    """Данные для графика операций и проверки полного поколения."""
 
-    crossover_attempts: int
     crossover_changes: int
-    mutation_attempts: int
     mutation_changes: int
-    operator_failed: int
     accepted: int
     rejected_candidates: int
-    retired: int
-    rejection_reasons: tuple[tuple[str, int], ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,39 +81,25 @@ class RunInput:
 
 @dataclass(frozen=True, slots=True)
 class RunResult:
-    """Статус запуска, результат, история поколений и ошибка."""
+    """Статус запуска, выбранный маршрут и история поколений."""
 
     status: str
-    stop_reason: str
     history: tuple[GenerationSnapshot, ...]
     best: Individual | None
     scales: NormalizationScales | None
-    error: str | None = None
-    failed_generation: GenerationResult | None = None
-
-    @property
-    def transitions(self) -> int:
-        return max(0, len(self.history) - 1)
 
 
 def summarize_events(events: Sequence[GenerationEvent]) -> OperationStats:
-    """Свести события поколения и посчитать причины отказа."""
+    """Сосчитать успешные операции и принятых/отклонённых кандидатов."""
 
     kinds = tuple(events)
-    reasons: Counter[str] = Counter()
-    for event in kinds:
-        if event.kind == "admission" and event.accepted is False:
-            reasons.update(set(event.reasons))
     cross = [event for event in kinds if event.kind == "crossover"]
     mutations = [event for event in kinds if event.kind == "mutation"]
     return OperationStats(
-        len(cross), sum(event.changed for event in cross),
-        len(mutations), sum(event.changed for event in mutations),
-        sum(not event.changed for event in (*cross, *mutations)),
+        sum(event.changed for event in cross),
+        sum(event.changed for event in mutations),
         sum(event.kind == "elite" or event.kind == "admission" and event.accepted is True for event in kinds),
         sum(event.kind == "admission" and event.accepted is False for event in kinds),
-        sum(event.kind == "retired" for event in kinds),
-        tuple(sorted(reasons.items())),
     )
 
 
@@ -152,11 +125,11 @@ def snapshot_generation(
         copied.append(Individual(
             Route(tuple(tuple(edge) for edge in person.route.edges)), person.j,
             RouteMetrics(metrics.length_m, metrics.time_s, metrics.complexity),
-            person.eligible, person.eligibility_reasons,
+            person.eligible,
         ))
     copied_events = tuple(GenerationEvent(
         event.kind, tuple(event.parents), event.child_index, event.changed,
-        event.accepted, tuple(event.reasons), event.origin,
+        event.accepted, event.origin,
     ) for event in events)
     return GenerationSnapshot(tuple(copied), min(range(len(copied)), key=lambda i: ranking_key(copied[i])),
                               stats, copied_events, generation)
@@ -172,7 +145,7 @@ def build_next_generation(
 
     config = run_context.config
     routes = run_context.routes
-    empty = lambda error: GenerationResult((), 0, 0, (), 0, 0, 0, 0, error)
+    empty = lambda: GenerationResult(())
     if (
         len(current) != config.population_size
         or type(config.population_size) is not int or config.population_size < 1
@@ -185,34 +158,29 @@ def build_next_generation(
             config.crossover_probability, config.mutation_probability,
         ))
     ):
-        return empty("invalid_generation_config")
+        return empty()
     if any(
         not validate_route(individual.route, routes).valid
         or type(individual.j) not in (int, float)
         or not isfinite(individual.j)
         for individual in current
     ):
-        return empty("invalid_current_population")
+        return empty()
     if max(Counter(route_signature(individual.route) for individual in current).values()) > config.max_copies:
-        return empty("invalid_current_copies")
+        return empty()
     elite_pairs = sorted(enumerate(current), key=lambda pair: ranking_key(pair[1]))[:config.elite_count]
     accepted = [individual for _, individual in elite_pairs]
     copies = Counter(route_signature(individual.route) for individual in accepted)
-    rejected: Counter[str] = Counter()
-    attempts = cross_attempts = cross_changes = mutation_attempts = mutation_changes = 0
     events = [GenerationEvent("elite", (parent_index,), child_index, accepted=True, origin="elite")
               for child_index, (parent_index, _) in enumerate(elite_pairs)]
 
-    def result(error: str | None = None) -> GenerationResult:
-        return GenerationResult(
-            tuple(accepted) if error is None else (), len(accepted), attempts,
-            tuple(sorted(rejected.items())), cross_attempts, cross_changes,
-            mutation_attempts, mutation_changes, error, tuple(events),
-        )
+    def result(complete: bool = True) -> GenerationResult:
+        if not complete:
+            return GenerationResult(())
+        return GenerationResult(tuple(accepted), tuple(events))
 
     for _ in range(config.population_size - config.elite_count):
         for _ in range(config.attempts_per_slot):
-            attempts += 1
             first = tournament_select(current, config.tournament_size, rng)
             first_index = next(index for index, person in enumerate(current) if person is first)
             parents = (first_index,)
@@ -223,44 +191,30 @@ def build_next_generation(
                 second_index = next(index for index, person in enumerate(current) if person is second)
                 parents = (first_index, second_index)
                 crossed = crossover(first, second, routes, rng)
-                cross_attempts += 1
-                cross_changes += int(crossed.changed)
                 crossed_changed = crossed.changed
-                events.append(GenerationEvent(
-                    "crossover", parents, changed=crossed.changed,
-                    reasons=(crossed.reason,) if crossed.reason else (),
-                ))
+                events.append(GenerationEvent("crossover", parents, changed=crossed.changed))
                 candidate = crossed.route
             if rng.random() < config.mutation_probability:
                 mutation = mutate(
                     config.mutation_method, Individual(candidate, first.j), routes, rng,
                     run_context.mutation_policy,
                 )
-                mutation_attempts += 1
-                mutation_changes += int(mutation.changed)
                 mutation_changed = mutation.changed
-                events.append(GenerationEvent(
-                    "mutation", parents, changed=mutation.changed,
-                    reasons=(mutation.reason,) if mutation.reason else (),
-                ))
+                events.append(GenerationEvent("mutation", parents, changed=mutation.changed))
                 candidate = mutation.route
             report = validate_route(candidate, routes)
             if not report.valid:
-                for code in report.codes:
-                    rejected[code] += 1
-                events.append(GenerationEvent("admission", parents, accepted=False, reasons=report.codes))
+                events.append(GenerationEvent("admission", parents, accepted=False))
                 continue
             signature = route_signature(candidate)
             if copies[signature] >= config.max_copies:
-                rejected["duplicate_limit"] += 1
-                events.append(GenerationEvent("admission", parents, accepted=False, reasons=("duplicate_limit",)))
+                events.append(GenerationEvent("admission", parents, accepted=False))
                 continue
             evaluated = recover(
                 lambda: evaluate(candidate), (ValueError, TypeError, ArithmeticError), lambda _: None,
             )
             if evaluated is None:
-                rejected["evaluation_error"] += 1
-                events.append(GenerationEvent("admission", parents, accepted=False, reasons=("evaluation_error",)))
+                events.append(GenerationEvent("admission", parents, accepted=False))
                 continue
             if (
                 not isinstance(evaluated, Individual)
@@ -268,22 +222,20 @@ def build_next_generation(
                 or type(evaluated.j) not in (int, float)
                 or not isfinite(evaluated.j)
             ):
-                rejected["invalid_evaluation"] += 1
-                events.append(GenerationEvent("admission", parents, accepted=False, reasons=("invalid_evaluation",)))
+                events.append(GenerationEvent("admission", parents, accepted=False))
                 continue
             if run_context.eligible is not None:
                 if evaluated.metrics is None:
-                    eligibility = EligibilityReport(False, ("missing_metrics",))
+                    eligibility = EligibilityReport(False)
                 else:
                     eligibility = recover(
                         lambda: run_context.eligible(evaluated.metrics),
                         (ValueError, TypeError, ArithmeticError),
-                        lambda _: EligibilityReport(False, ("eligibility_error",)),
+                        lambda _: EligibilityReport(False),
                     )
                 if not isinstance(eligibility, EligibilityReport):
-                    eligibility = EligibilityReport(False, ("eligibility_error",))
-                evaluated = replace(evaluated, eligible=eligibility.eligible,
-                                    eligibility_reasons=eligibility.reasons)
+                    eligibility = EligibilityReport(False)
+                evaluated = replace(evaluated, eligible=eligibility.eligible)
             origin = "mutation" if mutation_changed else "crossover" if crossed_changed else "copy"
             events.append(GenerationEvent(
                 "admission", parents, len(accepted), changed=crossed_changed or mutation_changed,
@@ -293,48 +245,47 @@ def build_next_generation(
             copies[signature] += 1
             break
         else:
-            return result("attempts_exhausted")
+            return result(complete=False)
     elite_indices = {index for index, _ in elite_pairs}
     events.extend(GenerationEvent("retired", (index,), origin="retired")
                   for index in range(len(current)) if index not in elite_indices)
     return result()
 
 
-def should_stop(history: Sequence[GenerationSnapshot], config: GAConfig) -> str | None:
+def should_stop(history: Sequence[GenerationSnapshot], config: GAConfig) -> bool:
     """Проверить предел поколений и условие остановки по стагнации."""
 
     if not history:
-        return None
+        return False
     transitions = len(history) - 1
     if transitions >= config.max_generations:
-        return "generation_limit"
+        return True
     if not config.stagnation_enabled:
-        return None
+        return False
     best = ranking_key(history[0].population[history[0].best_index])
     last_improvement = 0
     for index, snapshot in enumerate(history[1:], 1):
         current = ranking_key(snapshot.population[snapshot.best_index])
         if current < best:
             best, last_improvement = current, index
-    return "stagnation" if transitions - last_improvement >= config.stagnation_window else None
+    return transitions - last_improvement >= config.stagnation_window
 
 
 def run_evolution(run_input: RunInput) -> RunResult:
     """Оценить начальную популяцию и выполнить генетический алгоритм."""
 
-    def failed(reason: str, detail: str, history=(), best=None, scales=None,
-               generation=None) -> RunResult:
-        return RunResult("failed", reason, tuple(history), best, scales, detail, generation)
+    def failed(history=(), best=None, scales=None) -> RunResult:
+        return RunResult("failed", tuple(history), best, scales)
 
     report = validate_config(run_input.config)
     if not report.ready_for_run:
-        return failed("invalid_input", "; ".join((*report.errors, *report.unresolved)))
+        return failed()
     config = run_input.config
     ga = config.ga
     fitness = config.fitness
     if any(type(level) is not int or not 1 <= level <= 11
            for level in run_input.traffic_levels.values()):
-        return failed("invalid_input", "Недопустимый уровень пробок")
+        return failed()
     history: list[GenerationSnapshot] = []
     best: Individual | None = None
     scales: NormalizationScales | None = None
@@ -350,19 +301,19 @@ def run_evolution(run_input: RunInput) -> RunResult:
         time_model = TimeModel(roads, levels)
         penalties = PenaltyPolicy(roads)
         if not all_required_speeds_known(routes, time_model):
-            return failed("unknown_required_speeds", "Неизвестна скорость на доступной дороге")
+            return failed()
         initial = tuple(Route(tuple(route.edges)) for route in run_input.initial_population)
         if len(initial) != ga.population_size:
-            return failed("invalid_initial_population", "В P0 должно быть ровно N маршрутов")
+            return failed()
         if max(Counter(route_signature(route) for route in initial).values()) > ga.max_copies:
-            return failed("invalid_initial_population", "В P0 превышен предел повторов маршрутов")
+            return failed()
 
         def measure(route: Route) -> RouteMetrics:
             length = calculate_length(route, routes, time_model)
             time = calculate_travel_time(route, routes, time_model)
             events = extract_penalty_events(route, routes, penalties)
-            breakdown = calculate_penalties(events, fitness.penalties)
-            return RouteMetrics(length, time, calculate_complexity(breakdown))
+            complexity = calculate_penalties(events, fitness.penalties)
+            return RouteMetrics(length, time, complexity)
         initial_metrics = tuple(measure(route) for route in initial)
         easy_references = compute_easy_references(routes, time_model) if fitness.preset == "easy" else None
         easy_limits = EasyLimits(fitness.easy_length_delta, fitness.easy_time_delta)
@@ -371,20 +322,18 @@ def run_evolution(run_input: RunInput) -> RunResult:
 
         if fitness.normalization_mode == "auto":
             scales = run_input.auto_scales or compute_scales(initial_metrics)
-            if validate_manual_scales(scales).errors:
-                return failed("invalid_input", "Некорректные общие автоматические масштабы")
         else:
             scales = NormalizationScales(
                 fitness.time_reference_s, fitness.length_reference_m, fitness.complexity_reference,
             )
-            if validate_manual_scales(scales).errors:
-                return failed("invalid_input", "Некорректные ручные масштабы")
+        if validate_manual_scales(scales).errors:
+            return failed()
         weights = resolve_preset(fitness.preset, fitness.weights)
 
         def assess(route: Route, metrics: RouteMetrics) -> Individual:
             report = eligible(metrics) if eligible is not None else EligibilityReport(True)
             return Individual(route, evaluate_cost(metrics, weights, scales), metrics,
-                              report.eligible, report.reasons)
+                              report.eligible)
 
         def evaluate(route: Route) -> Individual:
             return assess(route, measure(route))
@@ -399,12 +348,12 @@ def run_evolution(run_input: RunInput) -> RunResult:
             routes, ga, MutationPolicy(production_weight_strategy(ga.random_weight_strength)),
         )
         rng = Random()
-        while (stop := should_stop(history, ga)) is None:
+        while not should_stop(history, ga):
             step = build_next_generation(population, generation_context, rng, evaluate)
-            if step.error is not None:
-                return failed("generation_failed", step.error, history, best, scales, step)
+            if not step.population:
+                return failed(history, best, scales)
             if len(step.population) != ga.population_size:
-                return failed("generation_failed", "Размер поколения не совпадает с N", history, best, scales, step)
+                return failed(history, best, scales)
             snapshot = snapshot_generation(step.population, summarize_events(step.events),
                                            step.events, generation=len(history))
             history.append(snapshot)
@@ -412,10 +361,8 @@ def run_evolution(run_input: RunInput) -> RunResult:
             candidate = snapshot.population[snapshot.best_index]
             if candidate.eligible and (best is None or candidate.j < best.j):
                 best = candidate
-        return RunResult("completed", stop if best is not None else "no_eligible_route",
-                         tuple(history), best, scales)
+        return RunResult("completed", tuple(history), best, scales)
     return recover(
         execute, (ValueError, TypeError, KeyError, OverflowError),
-        lambda error: failed("generation_failed" if history else "invalid_input",
-                       "Не удалось выполнить расчёт маршрутов", history, best, scales),
+        lambda _: failed(history, best, scales),
     )

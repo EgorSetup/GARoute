@@ -40,13 +40,13 @@ def mutate_subroute(
         incoming=incoming, outgoing=outgoing, weight=weight,
     )
     if connector is None:
-        return OperatorOutcome(Route(parent.edges), True, False, reason="connector_unavailable")
+        return OperatorOutcome(Route(parent.edges), False)
     candidate = Route(parent.edges[:start_index] + connector.edges + parent.edges[end_index:])
     if candidate == parent:
-        return OperatorOutcome(Route(parent.edges), True, False, reason="no_change")
+        return OperatorOutcome(Route(parent.edges), False)
     if not validate_route(candidate, context).valid:
-        return OperatorOutcome(Route(parent.edges), True, False, 1, "invalid_route")
-    return OperatorOutcome(candidate, True, True)
+        return OperatorOutcome(Route(parent.edges), False)
+    return OperatorOutcome(candidate, True)
 
 
 def mutate_via_waypoint(
@@ -64,7 +64,7 @@ def mutate_via_waypoint(
     start, end = vertices[start_index], vertices[end_index]
     choices = [node for node in context.graph if node not in (start, end)]
     if not choices:
-        return OperatorOutcome(Route(parent.edges), True, False, reason="no_waypoint")
+        return OperatorOutcome(Route(parent.edges), False)
     waypoint = rng.choice(choices)
     incoming = parent.edges[start_index - 1] if start_index else None
     outgoing = parent.edges[end_index] if end_index < len(parent.edges) else None
@@ -74,18 +74,18 @@ def mutate_via_waypoint(
 
     first = find_connector(start, waypoint, context, rng, incoming=incoming, weight=weight)
     if first is None:
-        return OperatorOutcome(Route(parent.edges), True, False, reason="waypoint_unreachable")
+        return OperatorOutcome(Route(parent.edges), False)
     second = find_connector(
         waypoint, end, context, rng, incoming=first.edges[-1], outgoing=outgoing, weight=weight,
     )
     if second is None:
-        return OperatorOutcome(Route(parent.edges), True, False, reason="waypoint_unreachable")
+        return OperatorOutcome(Route(parent.edges), False)
     candidate = Route(parent.edges[:start_index] + first.edges + second.edges + parent.edges[end_index:])
     if candidate == parent:
-        return OperatorOutcome(Route(parent.edges), True, False, reason="no_change")
+        return OperatorOutcome(Route(parent.edges), False)
     if not validate_route(candidate, context).valid:
-        return OperatorOutcome(Route(parent.edges), True, False, 1, "invalid_route")
-    return OperatorOutcome(candidate, True, True)
+        return OperatorOutcome(Route(parent.edges), False)
+    return OperatorOutcome(candidate, True)
 
 
 def mutate(

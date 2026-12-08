@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from math import fsum, isfinite
 import re
-from typing import Mapping
+from typing import Mapping, Sequence
 
 from pyproj import Geod
 
@@ -34,57 +34,13 @@ class PenaltyPolicy:
 
 @dataclass(frozen=True, slots=True)
 class PenaltyEvent:
-    """Результат проверки одного события сложности."""
+    """Факт, влияющий на оценку сложности маршрута."""
 
     category: str
     status: str
-    object_id: str | None
     quantity: float
-    source: str
-    detail: str = ""
-
-
-@dataclass(frozen=True, slots=True)
-class PenaltyEvents:
-    """События сложности и полнота их определения."""
-
-    observations: tuple[PenaltyEvent, ...]
-
-    @property
-    def confirmed(self) -> tuple[PenaltyEvent, ...]:
-        return tuple(item for item in self.observations if item.status == PRESENT)
-
-    @property
-    def uncertain(self) -> tuple[PenaltyEvent, ...]:
-        return tuple(item for item in self.observations if item.status in (UNKNOWN, UNSUPPORTED))
-
-
-@dataclass(frozen=True, slots=True)
-class PenaltyLine:
-    """Одно слагаемое сложности с источниками данных."""
-
-    category: str
-    quantity: float
-    coefficient: float
-    subtotal: float
-    confirmed: tuple[PenaltyEvent, ...]
-    uncertain: tuple[PenaltyEvent, ...]
-
-
-@dataclass(frozen=True, slots=True)
-class PenaltyBreakdown:
-    """Итог сложности и данные, на которых он основан."""
-
-    lines: tuple[PenaltyLine, ...]
-    total: float
-
-    @property
-    def uncertain(self) -> tuple[PenaltyEvent, ...]:
-        return tuple(event for line in self.lines for event in line.uncertain)
-
-
-def calculate_penalties(events: PenaltyEvents, coefficients: tuple[float, ...]) -> PenaltyBreakdown:
-    """Рассчитать сложность по обнаруженным событиям."""
+def calculate_penalties(events: Sequence[PenaltyEvent], coefficients: tuple[float, ...]) -> float:
+    """Рассчитать сумму действующих штрафов."""
 
     maxima = working_penalty_maxima()
     if len(coefficients) != len(PENALTY_IDS) or any(
@@ -93,34 +49,24 @@ def calculate_penalties(events: PenaltyEvents, coefficients: tuple[float, ...]) 
     ):
         raise ValueError("Некорректные коэффициенты штрафов")
     buckets: dict[str, list[PenaltyEvent]] = {category: [] for category in PENALTY_IDS}
-    for event in events.observations:
+    for event in events:
         if (event.category not in buckets or event.status not in (PRESENT, ABSENT, UNKNOWN, UNSUPPORTED)
                 or type(event.quantity) not in (int, float) or not isfinite(event.quantity)
                 or event.quantity < 0 or (event.status != PRESENT and event.quantity != 0)):
             raise ValueError("Некорректное событие для расчёта штрафа")
         buckets[event.category].append(event)
-    lines = []
+    subtotals = []
     for category, coefficient in zip(PENALTY_IDS, coefficients):
-        confirmed = tuple(event for event in buckets[category] if event.status == PRESENT)
-        uncertain = tuple(event for event in buckets[category] if event.status in (UNKNOWN, UNSUPPORTED))
-        quantity = fsum(event.quantity for event in confirmed)
+        quantity = fsum(event.quantity for event in buckets[category]
+                        if event.status == PRESENT)
         subtotal = quantity * coefficient
         if not isfinite(subtotal):
             raise ValueError("Промежуточная сумма штрафов вышла за допустимый диапазон")
-        lines.append(PenaltyLine(category, quantity, coefficient, subtotal, confirmed, uncertain))
-    return PenaltyBreakdown(tuple(lines), fsum(line.subtotal for line in lines))
-
-
-def calculate_complexity(breakdown: PenaltyBreakdown) -> float:
-    """Вернуть сложность маршрута по детализации штрафов."""
-
-    if (tuple(line.category for line in breakdown.lines) != PENALTY_IDS
-            or not isfinite(breakdown.total) or breakdown.total < 0
-            or any(not isfinite(line.subtotal) or line.subtotal < 0 for line in breakdown.lines)
-            or not isfinite(fsum(line.subtotal for line in breakdown.lines))
-            or not abs(fsum(line.subtotal for line in breakdown.lines) - breakdown.total) <= 1e-9):
-        raise ValueError("Некорректный состав штрафов")
-    return breakdown.total
+        subtotals.append(subtotal)
+    total = fsum(subtotals)
+    if not isfinite(total):
+        raise ValueError("Итог штрафов вышел за допустимый диапазон")
+    return total
 
 
 def _way_id(edge: RoadEdge) -> str:
@@ -198,7 +144,8 @@ def _turn_category(incoming: RoadEdge, outgoing: RoadEdge,
     return ""
 
 
-def extract_penalty_events(route: Route, context: RouteContext, policy: PenaltyPolicy) -> PenaltyEvents:
+def extract_penalty_events(route: Route, context: RouteContext,
+                           policy: PenaltyPolicy) -> tuple[PenaltyEvent, ...]:
     """Найти события сложности по данным дорожного графа."""
 
     report = validate_route(route, context)
@@ -220,8 +167,7 @@ def extract_penalty_events(route: Route, context: RouteContext, policy: PenaltyP
     observations: list[PenaltyEvent] = []
     seen: set[tuple[str, str | None]] = set()
 
-    def add(category: str, status: str, object_id: str | None, quantity: float,
-            source: str, detail: str = "") -> None:
+    def add(category: str, status: str, object_id: str | None, quantity: float) -> None:
         if category not in PENALTY_IDS or status not in (PRESENT, ABSENT, UNKNOWN, UNSUPPORTED):
             raise ValueError("Некорректные данные для расчёта штрафа")
         key = (category, object_id)
@@ -229,7 +175,7 @@ def extract_penalty_events(route: Route, context: RouteContext, policy: PenaltyP
             return
         if object_id is not None:
             seen.add(key)
-        observations.append(PenaltyEvent(category, status, object_id, quantity, source, detail))
+        observations.append(PenaltyEvent(category, status, quantity))
 
     for index, (edge_id, edge) in enumerate(zip(route.edges, roads)):
         u, v, _ = edge_id
@@ -238,20 +184,16 @@ def extract_penalty_events(route: Route, context: RouteContext, policy: PenaltyP
 
         lane_count = _lanes(edge)
         if lane_count is None:
-            add("P12", UNKNOWN, edge_object, 0, "lanes:forward/backward",
-                "число полос в направлении движения неизвестно")
+            add("P12", UNKNOWN, edge_object, 0)
         elif lane_count >= policy.multilane_min:
-            add("P12", PRESENT, edge_object, edge.length_m / policy.distance_unit_m,
-                "lanes:forward/backward or one-way lanes", f"{lane_count} полос")
+            add("P12", PRESENT, edge_object, edge.length_m / policy.distance_unit_m)
 
         if attrs.get("highway") in ("residential", "living_street"):
             width = _number(attrs.get("width"))
             if width is None:
-                add("P13", UNKNOWN, edge_object, 0, "width",
-                    "ширина жилой улицы неизвестна")
+                add("P13", UNKNOWN, edge_object, 0)
             elif width < policy.narrow_width_m:
-                add("P13", PRESENT, edge_object, edge.length_m / policy.distance_unit_m,
-                    "highway+width", f"ширина {width:g} м")
+                add("P13", PRESENT, edge_object, edge.length_m / policy.distance_unit_m)
 
         node_attrs = context.graph.nodes[v]
         node_object = f"osm:node:{v}"
@@ -259,9 +201,7 @@ def extract_penalty_events(route: Route, context: RouteContext, policy: PenaltyP
         rail_category = {"tram_level_crossing": "P10", "level_crossing": "P11"}.get(railway)
         if rail_category is not None:
             status = PRESENT if _at_grade(node_attrs, edge) else UNKNOWN
-            add(rail_category, status, node_object, 1 if status == PRESENT else 0,
-                f"node.railway={railway}", "конфликт с мостом, тоннелем или уровнем дороги"
-                if status == UNKNOWN else "")
+            add(rail_category, status, node_object, 1 if status == PRESENT else 0)
 
 
         if index:
@@ -273,21 +213,17 @@ def extract_penalty_events(route: Route, context: RouteContext, policy: PenaltyP
                     and attrs.get("junction") != "roundabout"):
                 if not previous.osm_way_ids or not edge.osm_way_ids:
                     for turn in ("P02", "P03"):
-                        add(turn, UNKNOWN, f"osm:node:{junction}:{turn}", 0,
-                            "directed geometry + OSM way", "неизвестно происхождение дороги")
+                        add(turn, UNKNOWN, f"osm:node:{junction}:{turn}", 0)
                 elif set(previous.osm_way_ids).isdisjoint(edge.osm_way_ids):
                     turn = _turn_category(previous, edge, policy)
                     if turn is None:
                         for category_id in ("P02", "P03"):
-                            add(category_id, UNKNOWN, f"osm:node:{junction}:{category_id}", 0,
-                                "directed geometry", "нет корректной касательной")
+                            add(category_id, UNKNOWN, f"osm:node:{junction}:{category_id}", 0)
                     elif turn:
-                        add(turn, PRESENT, f"osm:node:{junction}", 1,
-                            "directed geometry + distinct OSM ways")
+                        add(turn, PRESENT, f"osm:node:{junction}", 1)
 
     for category in PENALTY_IDS:
         if not any(item.category == category for item in observations):
             status = ABSENT if category in ("P02", "P03") else UNKNOWN
-            add(category, status, None, 0, "route/OSM coverage",
-                "нет подтверждённого события" if status == ABSENT else "недостаточно данных для отрицания")
-    return PenaltyEvents(tuple(observations))
+            add(category, status, None, 0)
+    return tuple(observations)

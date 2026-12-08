@@ -41,12 +41,12 @@ def coverage(data: NormalizedRoadData, *, split_short: bool = False) -> SegmentC
         position = 0.0
         for index, length in enumerate(parts):
             segments.append(VisualSegment(
-                f"{edge_id}:{index}", edge.osm_way_ids[0], "fixture",
+                f"{edge_id}:{index}", "fixture",
                 edge.geometry_lonlat, length,
                 (CoveredInterval(edge_id, position, position + length),),
             ))
             position += length
-    return SegmentCollection(tuple(segments), (), tuple(targets))
+    return SegmentCollection(tuple(segments), True, tuple(targets))
 
 
 def context(data: NormalizedRoadData, levels: dict) -> RouteContext:
@@ -99,7 +99,7 @@ def test_all_paths_closed() -> None:
         f"{SHORT[0]}:0": 11, f"{LONG[0]}:0": 11,
     })
     current = context(data, levels)
-    assert check_reachability(1, 4, current).reason == "unreachable"
+    assert not check_reachability(1, 4, current)
     assert fastest(data, levels) is None
 
 

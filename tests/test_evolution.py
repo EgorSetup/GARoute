@@ -10,7 +10,6 @@ from algorithm.genetic.evolution import (
     RunInput,
     build_next_generation,
     run_evolution,
-    should_stop,
 )
 from algorithm.genetic.initialization import generate_initial_population
 from algorithm.evaluation.fitness import resolve_preset
@@ -72,8 +71,8 @@ def production_input(context: RouteContext, **ga_changes) -> RunInput:
 
 def test_generation_zero_and_max_transitions(route_context: RouteContext) -> None:
     run = run_evolution(production_input(route_context))
-    assert run.status == "completed" and run.stop_reason == "generation_limit", run.error
-    assert run.transitions == 3
+    assert run.status == "completed"
+    assert len(run.history) - 1 == 3
     assert [snapshot.generation for snapshot in run.history] == [0, 1, 2, 3]
     assert all(len(snapshot.population) == 4 for snapshot in run.history)
     assert all(snapshot.population[snapshot.best_index].j == run.best.j
@@ -101,7 +100,7 @@ def test_easy_without_eligible_route_keeps_history_but_has_no_winner(route_conte
         source, initial_population=(long_route,) * 4,
         config=replace(source.config, fitness=easy),
     ))
-    assert outcome.status == "completed" and outcome.stop_reason == "no_eligible_route"
+    assert outcome.status == "completed"
     assert outcome.best is None and len(outcome.history[0].population) == 4
     assert all(not person.eligible for person in outcome.history[0].population)
 
@@ -119,8 +118,8 @@ def test_stagnation_on_off(route_context: RouteContext) -> None:
     disabled = run_evolution(production_input(route_context, stagnation_enabled=False,
                                               stagnation_window=2, max_generations=5))
     assert enabled.status == disabled.status == "completed"
-    assert (enabled.stop_reason, enabled.transitions) == ("stagnation", 2)
-    assert (disabled.stop_reason, disabled.transitions) == ("generation_limit", 5)
+    assert len(enabled.history) - 1 == 2
+    assert len(disabled.history) - 1 == 5
 
 
 def test_generation_zero_copies_initial_population(route_context: RouteContext) -> None:
@@ -134,10 +133,8 @@ def test_generation_zero_copies_initial_population(route_context: RouteContext) 
 def test_partial_failure_preserves_only_complete_history(route_context: RouteContext) -> None:
     run = run_evolution(production_input(route_context, max_copies=1,
                                          attempts_per_slot=1))
-    assert run.status == "failed" and run.stop_reason == "generation_failed"
+    assert run.status == "failed"
     assert run.history and run.history[0].generation == 0
-    assert run.failed_generation is not None
-    assert run.failed_generation.population == ()
 
 
 def test_unknown_speed_blocks_production(route_context: RouteContext) -> None:
@@ -146,7 +143,7 @@ def test_unknown_speed_blocks_production(route_context: RouteContext) -> None:
     edge_id = (1, 2, 0)
     roads[edge_id] = replace(roads[edge_id], speed_kph=None)
     run = run_evolution(replace(run_input, roads=roads))
-    assert run.status == "failed" and run.stop_reason == "unknown_required_speeds"
+    assert run.status == "failed"
     assert run.history == ()
 
 
@@ -158,7 +155,7 @@ def test_elites_preserved(route_context: RouteContext) -> None:
     current = known_population(route_context)
     context = run_context(route_context, elite_count=2)
     result = build_next_generation(current, context, Random(2), evaluate_for(route_context))
-    assert result.error is None
+    assert len(result.population) == 4
     assert result.population[0] is current[0]
     assert result.population[1] is current[1]
     assert current == known_population(route_context)
@@ -167,8 +164,8 @@ def test_elites_preserved(route_context: RouteContext) -> None:
 def test_exact_size(route_context: RouteContext) -> None:
     context = run_context(route_context, crossover_probability=0, mutation_probability=0)
     result = build_next_generation(known_population(route_context), context, Random(4), evaluate_for(route_context))
-    assert result.error is None and len(result.population) == 4
-    assert result.crossover_attempts == result.mutation_attempts == 0
+    assert len(result.population) == 4
+    assert not any(event.kind in ("crossover", "mutation") for event in result.events)
     assert all(validate_route(person.route, route_context).valid for person in result.population)
 
 
@@ -178,9 +175,8 @@ def test_duplicate_limit_with_elites(route_context: RouteContext) -> None:
                      crossover_probability=0, mutation_probability=0)
     context = GenerationContext(route_context, config, MutationPolicy(length_weight))
     result = build_next_generation(known_population(route_context), context, Random(0), evaluate_for(route_context))
-    assert result.error == "attempts_exhausted"
-    assert result.population == () and result.accepted_count == 3
-    assert dict(result.rejections)["duplicate_limit"] == 2
+    assert result.population == ()
+    assert result.events == ()
 
 
 def test_generation_exhaustion(route_context: RouteContext) -> None:
@@ -188,9 +184,8 @@ def test_generation_exhaustion(route_context: RouteContext) -> None:
                           crossover_probability=0, mutation_probability=0)
     bad_eval = lambda route: Individual(route, float("nan"))
     result = build_next_generation(known_population(route_context), context, Random(0), bad_eval)
-    assert result.error == "attempts_exhausted"
-    assert result.population == () and result.accepted_count == 1
-    assert dict(result.rejections)["invalid_evaluation"] == 1
+    assert result.population == ()
+    assert result.events == ()
 
 
 @pytest.mark.parametrize("method", ("A", "B"))
@@ -208,7 +203,8 @@ def test_synthetic_generation_pipeline(route_context: RouteContext, method: str)
         current, GenerationContext(route_context, config, MutationPolicy(length_weight)),
         Random(5), evaluate,
     )
-    assert result.error is None and len(result.population) == 4
-    assert result.crossover_attempts > 0 and result.mutation_attempts > 0
+    assert len(result.population) == 4
+    assert any(event.kind == "crossover" for event in result.events)
+    assert any(event.kind == "mutation" for event in result.events)
     assert all(validate_route(person.route, route_context).valid for person in result.population)
     assert tuple(person.route.edges for person in current) == before

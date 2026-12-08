@@ -24,17 +24,12 @@ def crossover(
     positions_b = {vertex: index + 1 for index, vertex in enumerate(_internal_vertices(parent_b.route))}
     common = [vertex for vertex in positions_a if vertex in positions_b]
     if not common:
-        return OperatorOutcome(original, False, False, reason="no_common_internal_vertex")
+        return OperatorOutcome(original, False)
     rng.shuffle(common)
-    rejected = 0
     for vertex in common:
         candidate = Route(parent_a.route.edges[:positions_a[vertex]] + parent_b.route.edges[positions_b[vertex]:])
         if candidate == original:
             continue
         if validate_route(candidate, context).valid:
-            return OperatorOutcome(candidate, True, True, rejected)
-        rejected += 1
-    return OperatorOutcome(
-        original, True, False, rejected,
-        "all_splices_invalid" if rejected else "no_change",
-    )
+            return OperatorOutcome(candidate, True)
+    return OperatorOutcome(original, False)

@@ -27,9 +27,9 @@ def test_change_preserves_cards_and_clears_current(route_context: RouteContext, 
     state = two_run_state(route_context)
     if kind == "traffic":
         edge = state.normalized_roads.edges[(1, 2, 0)]
-        segment = VisualSegment("test", 1, "Тест", edge.geometry_lonlat, edge.length_m,
+        segment = VisualSegment("test", "Тест", edge.geometry_lonlat, edge.length_m,
                                 (CoveredInterval(edge.edge_id, 0, edge.length_m),))
-        state.traffic_segments = SegmentCollection((segment,), (), ((edge.edge_id, edge.length_m),))
+        state.traffic_segments = SegmentCollection((segment,), True, ((edge.edge_id, edge.length_m),))
     changes = {
         "endpoint_a": lambda: select_endpoint(state, "A", 2),
         "endpoint_b": lambda: select_endpoint(state, "B", 5),
@@ -72,8 +72,8 @@ def test_fixed_preset_weight_edit_becomes_custom() -> None:
 
 def test_active_run_rejects_parameter_change(route_context: RouteContext) -> None:
     state = prepared_state(route_context)
-    handle, error = start_run(state)
-    assert handle is not None and error is None
+    handle = start_run(state)
+    assert handle is not None
     proposal = propose_setting_change(state, "population_size", 5)
     assert apply_condition_change(state, proposal).errors
     outcome = run_evolution(handle.run_input)

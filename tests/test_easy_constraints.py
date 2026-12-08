@@ -26,12 +26,9 @@ LIMITS = EasyLimits(0.5, 0.5)
 
 def test_both_limits_and_exact_boundaries():
     assert check_easy_constraints(RouteMetrics(1500, 150, 99), REFS, LIMITS).eligible
-    assert check_easy_constraints(RouteMetrics(1501, 150, 0), REFS, LIMITS).reasons == (
-        "easy_length_exceeded",)
-    assert check_easy_constraints(RouteMetrics(1500, 151, 0), REFS, LIMITS).reasons == (
-        "easy_time_exceeded",)
-    assert check_easy_constraints(RouteMetrics(1501, 151, 0), REFS, LIMITS).reasons == (
-        "easy_length_exceeded", "easy_time_exceeded")
+    assert not check_easy_constraints(RouteMetrics(1501, 150, 0), REFS, LIMITS).eligible
+    assert not check_easy_constraints(RouteMetrics(1500, 151, 0), REFS, LIMITS).eligible
+    assert not check_easy_constraints(RouteMetrics(1501, 151, 0), REFS, LIMITS).eligible
 
 
 def test_no_relaxation_when_no_route_is_eligible():
@@ -82,7 +79,7 @@ def test_p0_rejects_ineligible_without_partial_success(route_context):
     config = replace(GAConfig(), population_size=4, attempts_per_slot=20)
     result = generate_initial_population(
         route_context, config, Random(17), lambda edge, attrs, rng: attrs["length"],
-        eligible=lambda route: EligibilityReport(False, ("easy_length_exceeded",)),
+        eligible=lambda route: EligibilityReport(False),
     )
     assert result.population == ()
 
@@ -109,5 +106,3 @@ def test_generation_keeps_ineligible_candidates_below_eligible(route_context):
     assert len(result.population) == 4
     assert result.population[0].eligible
     assert all(not person.eligible for person in result.population[1:])
-    assert all(person.eligibility_reasons == ("easy_length_exceeded", "easy_time_exceeded")
-               for person in result.population[1:])

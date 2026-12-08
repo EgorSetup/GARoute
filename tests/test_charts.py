@@ -17,7 +17,7 @@ def person(cost: float, *edges) -> Individual:
 def snapshot(generation: int, population: tuple[Individual, ...],
              stats: OperationStats | None = None) -> GenerationSnapshot:
     if stats is None:
-        stats = OperationStats(0, 0, 0, 0, 0, len(population), 0, 0, ())
+        stats = OperationStats(0, 0, len(population), 0)
     return GenerationSnapshot(population, 0, stats, (), generation)
 
 
@@ -60,7 +60,7 @@ def test_diversity_definition() -> None:
 
 
 def test_operator_counts() -> None:
-    stats = OperationStats(5, 2, 4, 3, 1, 2, 7, 1, (("invalid", 7),))
+    stats = OperationStats(2, 3, 2, 7)
     chart = build_operations_chart((snapshot(3, (person(1), person(2)), stats),))
     assert chart.startswith(b"\x89PNG")
     assert (stats.crossover_changes, stats.mutation_changes, stats.rejected_candidates) == (2, 3, 7)

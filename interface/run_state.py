@@ -7,7 +7,7 @@ from uuid import uuid4
 from algorithm.genetic.evolution import RunInput, RunResult
 from algorithm.genetic.initialization import PopulationResult
 from algorithm.evaluation.fitness import TimeModel, all_required_speeds_known
-from algorithm.models import AppConfig, ConditionKey, RouteContext
+from algorithm.models import AppConfig, RouteContext
 from config import validate_config
 from interface.controls import UIState
 
@@ -33,7 +33,6 @@ class SavedRun:
     end: object
     outcome: RunResult
     color: str
-    condition_key: ConditionKey | None = None
     initial_population: tuple = ()
     segment_levels: tuple[tuple[str, int], ...] = ()
 
@@ -83,24 +82,6 @@ def delete_saved_run(state: UIState, run_id: str) -> bool:
     return True
 
 
-def build_condition_key(state: UIState) -> ConditionKey:
-    """Собрать ключ общих условий расчёта."""
-
-    fitness = state.config.fitness
-    manual = (fitness.time_reference_s, fitness.length_reference_m,
-              fitness.complexity_reference) if fitness.normalization_mode == "manual" else (None, None, None)
-    custom_weights = (fitness.weights if fitness.preset == "custom" else state.custom_weights)
-    return ConditionKey(
-        state.graph_version,
-        id(state.normalized_roads) if state.normalized_roads is not None else None,
-        (state.endpoint_a, state.endpoint_b), state.turn_rules.forbidden,
-        tuple(sorted(state.traffic_levels.items(), key=lambda item: repr(item[0]))),
-        tuple(sorted(state.segment_levels.items())), state.config.ga,
-        fitness.penalties, (fitness.normalization_mode, *manual),
-        (fitness.easy_length_delta, fitness.easy_time_delta), custom_weights,
-    )
-
-
 def build_run_snapshot(state: UIState) -> RunInput:
     """Скопировать данные расчёта в отдельный снимок."""
 
@@ -118,38 +99,35 @@ def build_run_snapshot(state: UIState) -> RunInput:
     )
 
 
-def start_run(state: UIState) -> tuple[RunHandle | None, str | None]:
+def start_run(state: UIState) -> RunHandle | None:
     """Проверить готовность и начать новый расчёт."""
 
     if state.active_run_id is not None:
-        return None, "Расчёт уже выполняется"
+        return None
     if state.initial_population_running:
-        return None, "Формирование P0 ещё выполняется"
+        return None
     report = validate_config(state.config)
     if not report.ready_for_run:
-        return None, "; ".join((*report.errors, *report.unresolved))
+        return None
     population = state.base_population or state.initial_population
     if (not isinstance(population, PopulationResult)
             or len(population.population) != state.config.ga.population_size):
-        return None, "Сначала сформируйте полную P0"
+        return None
     if (state.routing_graph is None or state.normalized_roads is None
             or state.endpoint_a is None or state.endpoint_b is None):
-        return None, "Дорожный граф или точки A/B не готовы"
-    condition_key = build_condition_key(state)
+        return None
     run_input = build_run_snapshot(state)
     if not all_required_speeds_known(
         run_input.routes, TimeModel(run_input.roads, run_input.traffic_levels),
     ):
-        return None, "Неизвестна скорость на доступной дороге"
+        return None
     run_id = uuid4().hex
     state.active_run_id = run_id
     state.active_run_input = run_input
-    state.active_condition_key = condition_key
     state.run_status = "running"
-    state.run_error = None
     if state.refresh_run is not None:
         state.refresh_run()
-    return RunHandle(run_id, run_input), None
+    return RunHandle(run_id, run_input)
 
 
 def apply_run_completion(state: UIState, run_id: str, outcome: RunResult) -> bool:
@@ -158,46 +136,38 @@ def apply_run_completion(state: UIState, run_id: str, outcome: RunResult) -> boo
     if state.active_run_id != run_id:
         return False
     run_input = state.active_run_input
-    condition_key = state.active_condition_key
     state.active_run_id = None
     state.active_run_input = None
-    state.active_condition_key = None
     state.run_status = outcome.status
-    state.run_error = outcome.error
+    successful_refreshes = ()
     if outcome.status == "completed":
         if isinstance(run_input, RunInput):
-            append_run_result(state, run_id, run_input, outcome, condition_key)
-            if state.series_condition_key is None:
-                state.series_condition_key = condition_key
+            _save_completed_run(state, run_id, run_input, outcome)
         state.generation_history = list(outcome.history)
         state.selected_run_id = run_id
         state.generation_index = 0
+        successful_refreshes = (
+            state.refresh_run_overlays, state.refresh_playback,
+            state.refresh_charts, state.refresh_runs,
+        )
     if state.refresh_run is not None:
         state.refresh_run()
-    if outcome.status == "completed" and state.refresh_run_overlays is not None:
-        state.refresh_run_overlays()
-    if outcome.status == "completed" and state.refresh_playback is not None:
-        state.refresh_playback()
-    if outcome.status == "completed" and state.refresh_charts is not None:
-        state.refresh_charts()
-    if outcome.status == "completed" and state.refresh_runs is not None:
-        state.refresh_runs()
+    for refresh in successful_refreshes:
+        if refresh is not None:
+            refresh()
     return True
 
 
-def append_run_result(state: UIState, run_id: str, run_input: RunInput,
-                      outcome: RunResult, condition_key: ConditionKey | None = None) -> SavedRun:
-    """Добавить успешный запуск в историю."""
+def _save_completed_run(state: UIState, run_id: str, run_input: RunInput,
+                        outcome: RunResult) -> SavedRun:
+    """Сохранить завершённый запуск в историю."""
 
-    if outcome.status != "completed":
-        raise ValueError("В историю можно добавлять только завершённые запуски")
     if any(run.run_id == run_id for run in state.saved_runs):
         raise ValueError("Идентификатор запуска уже используется")
     record = SavedRun(
         run_id, run_input.config,
         run_input.routes.start, run_input.routes.end, outcome,
         RUN_COLORS[len(state.saved_runs) % len(RUN_COLORS)],
-        condition_key=condition_key,
         initial_population=tuple(run_input.initial_population),
         segment_levels=tuple(sorted(state.segment_levels.items())),
     )
@@ -220,7 +190,6 @@ def select_run(state: UIState, run_id: str) -> bool:
         return False
     state.selected_run_id = run_id
     state.run_status = "completed"
-    state.run_error = None
     state.generation_history = list(record.outcome.history)
     state.generation_index = 0
     if state.refresh_playback is not None:

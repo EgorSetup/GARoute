@@ -21,12 +21,12 @@ def editable_state() -> UIState:
     roads = NormalizedRoadData(graph, {EDGE: edge}, {}, ())
     routing = apply_access_to_graph(roads)
     segment = VisualSegment(
-        "s0", 101, "Улица", edge.geometry_lonlat, 100,
+        "s0", "Улица", edge.geometry_lonlat, 100,
         (CoveredInterval(EDGE, 0, 100),),
     )
     return UIState(
         normalized_roads=roads, routing_graph=routing,
-        traffic_segments=SegmentCollection((segment,), (), ((EDGE, 100),)),
+        traffic_segments=SegmentCollection((segment,), True, ((EDGE, 100),)),
         traffic_levels={EDGE: 1},
     )
 

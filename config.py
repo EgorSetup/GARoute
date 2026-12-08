@@ -121,34 +121,36 @@ def _positive_number(value: object) -> bool:
 def _check_ga(config: GAConfig, errors: list[str], unresolved: list[str]) -> None:
     """Проверить параметры генетического алгоритма."""
 
-    if not _integer_at_least(config.population_size, 1):
+    population_size_valid = _integer_at_least(config.population_size, 1)
+    if not population_size_valid:
         errors.append("Размер популяции должен быть положительным целым числом")
     if (
         not _integer_at_least(config.elite_count, 0)
-        or not _integer_at_least(config.population_size, 1)
+        or not population_size_valid
         or config.elite_count >= config.population_size
     ):
         errors.append("Число элитных особей должно быть от 0 до N − 1")
     if (
         not _integer_at_least(config.tournament_size, 1)
-        or not _integer_at_least(config.population_size, 1)
+        or not population_size_valid
         or config.tournament_size > config.population_size
     ):
         errors.append("Размер турнира должен быть от 1 до N")
 
+    min_waypoints_valid = _integer_at_least(config.min_waypoints, 1)
+    max_waypoints_valid = _integer_at_least(config.max_waypoints, 1)
     for name, label in (
         ("max_generations", "Число поколений"),
         ("max_copies", "Число копий одного маршрута"),
         ("attempts_per_slot", "Число попыток заполнения места"),
-        ("min_waypoints", "Минимальное число промежуточных точек"),
     ):
         if not _integer_at_least(getattr(config, name), 1):
             errors.append(f"{label} должно быть положительным целым числом")
-    if (
-        not _integer_at_least(config.min_waypoints, 1)
-        or not _integer_at_least(config.max_waypoints, 1)
-        or config.max_waypoints < config.min_waypoints
-    ):
+    if not min_waypoints_valid:
+        errors.append("Минимальное число промежуточных точек должно быть положительным целым числом")
+    if not max_waypoints_valid:
+        errors.append("Максимальное число промежуточных точек должно быть положительным целым числом")
+    elif min_waypoints_valid and config.max_waypoints < config.min_waypoints:
         errors.append("Максимальное число промежуточных точек должно быть не меньше минимального")
 
     for name, label in (

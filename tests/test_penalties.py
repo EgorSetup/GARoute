@@ -6,8 +6,7 @@ from dataclasses import replace
 
 from algorithm.evaluation.penalties import (
     ABSENT, PRESENT, UNKNOWN, PENALTY_IDS,
-    PenaltyEvent, PenaltyEvents, PenaltyPolicy, calculate_complexity,
-    calculate_penalties, extract_penalty_events,
+    PenaltyEvent, PenaltyPolicy, calculate_penalties, extract_penalty_events,
 )
 from config import working_penalty_defaults
 from algorithm.models import RoadEdge, Route, RouteContext
@@ -37,33 +36,26 @@ def fixture_road(nodes, edges, *, extra_edges=(), node_tags=None):
 
 
 def observations(result, category, status=PRESENT):
-    return [item for item in result.observations if item.category == category and item.status == status]
+    return [item for item in result if item.category == category and item.status == status]
 
 
-def test_weighted_sum_breakdown_and_unknown():
-    events = PenaltyEvents((
-        PenaltyEvent("P02", PRESENT, "osm:node:1", 2, "turn"),
-        PenaltyEvent("P12", PRESENT, "osm:way:2", 3.5, "lanes+length"),
-        PenaltyEvent("P13", UNKNOWN, "osm:way:3", 0, "missing width"),
-    ))
-    breakdown = calculate_penalties(events, working_penalty_defaults())
-    assert breakdown.lines[0].subtotal == 10
-    assert next(line for line in breakdown.lines if line.category == "P12").subtotal == 1.75
-    assert calculate_complexity(breakdown) == 11.75
-    assert len(breakdown.uncertain) == 1
-    assert next(line for line in breakdown.lines if line.category == "P13").uncertain[0].status == UNKNOWN
+def test_weighted_sum_ignores_unknown_events():
+    events = (
+        PenaltyEvent("P02", PRESENT, 2),
+        PenaltyEvent("P12", PRESENT, 3.5),
+        PenaltyEvent("P13", UNKNOWN, 0),
+    )
+    assert calculate_penalties(events, working_penalty_defaults()) == 11.75
 
 
 def test_invalid_penalty_values_and_uncertain_quantity():
     defaults = working_penalty_defaults()
     with pytest.raises(ValueError):
-        calculate_penalties(PenaltyEvents(()), defaults[:-1])
+        calculate_penalties((), defaults[:-1])
     with pytest.raises(ValueError):
-        calculate_penalties(PenaltyEvents(()), (16, *defaults[1:]))
+        calculate_penalties((), (16, *defaults[1:]))
     with pytest.raises(ValueError):
-        calculate_penalties(PenaltyEvents((
-            PenaltyEvent("P13", UNKNOWN, None, 1, "missing"),
-        )), defaults)
+        calculate_penalties((PenaltyEvent("P13", UNKNOWN, 1),), defaults)
 
 
 def test_six_categories_and_unknown_data():
@@ -72,11 +64,11 @@ def test_six_categories_and_unknown_data():
         [(1, 2, 0, {"osmid": 11, "reversed": False, "highway": "residential"})],
     )
     result = extract_penalty_events(route, context, policy)
-    assert {item.category for item in result.observations} == set(PENALTY_IDS)
+    assert {item.category for item in result} == set(PENALTY_IDS)
     assert len(PENALTY_IDS) == 6
     assert observations(result, "P12", UNKNOWN)
     assert observations(result, "P13", UNKNOWN)
-    assert not result.confirmed
+    assert not any(item.status == PRESENT for item in result)
 
 
 @pytest.mark.parametrize("end,expected", [
@@ -92,10 +84,9 @@ def test_directional_turns(end, expected):
     result = extract_penalty_events(route, context, policy)
     if expected is None:
         assert not any(item.status == PRESENT and item.category in ("P02", "P03")
-                       for item in result.observations)
+                       for item in result)
     else:
         assert len(observations(result, expected)) == 1
-        assert observations(result, expected)[0].object_id == "osm:node:2"
 
 
 def test_same_way_bend_is_not_a_maneuver():
@@ -120,7 +111,7 @@ def test_no_double_count_and_distance_units():
                     "reversed": False, "length": 200})],
     )
     result = extract_penalty_events(route, context, policy)
-    assert not {event.category for event in result.observations} & {"P05", "P06", "P08", "P14"}
+    assert not {event.category for event in result} & {"P05", "P06", "P08", "P14"}
     assert sum(item.quantity for item in observations(result, "P12")) == 3
     assert sum(item.quantity for item in observations(result, "P13")) == 3
 
@@ -136,7 +127,6 @@ def test_confirmed_point_features(tag, category):
     )
     result = extract_penalty_events(route, context, policy)
     assert len(observations(result, category)) == 1
-    assert observations(result, category)[0].object_id == "osm:node:2"
 
 
 def test_bridge_not_tram_crossing_and_direction_unknown():
@@ -158,7 +148,7 @@ def test_removed_events_are_not_charged():
     )
     result = extract_penalty_events(route, context, policy)
     assert not set(PENALTY_IDS) & {"P01", "P04", "P07", "P09", "P15"}
-    assert not result.confirmed
+    assert not any(item.status == PRESENT for item in result)
 
 
 def test_pedestrian_tram_crossing_not_car_event():

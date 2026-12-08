@@ -30,7 +30,7 @@ def test_complete_search_keeps_nondominated_visited_sets() -> None:
     route = find_connector("s", "t", context, Random(1), weight=by_length, complete=True)
     assert route == Route((("s", "b", 0), ("b", "a", 0), ("a", "y", 0),
                            ("y", "x", 0), ("x", "t", 0)))
-    assert check_reachability("s", "t", context).reachable
+    assert check_reachability("s", "t", context)
 
 
 def test_large_graph_search_uses_bounded_fallback() -> None:
@@ -46,7 +46,7 @@ def test_large_graph_search_uses_bounded_fallback() -> None:
     context = RouteContext(graph, "s", "t", rules)
     assert find_connector("s", "t", context, Random(1),
                           weight=lambda edge, attrs: attrs["length"], complete=True) is not None
-    assert check_reachability("s", "t", context).reachable
+    assert check_reachability("s", "t", context)
 
 
 def test_valid_route(route_context: RouteContext) -> None:
@@ -105,7 +105,7 @@ def test_topological_path_but_forbidden_turn(route_context: RouteContext) -> Non
         ((1, 3, 0), (3, 5, 0)), ((1, 4, 0), (4, 6, 0)),
         ((1, 2, 1), (2, 3, 0)), ((1, 3, 0), (3, 2, 0)),
     })))
-    assert not check_reachability(1, 6, context).reachable
+    assert not check_reachability(1, 6, context)
     assert find_connector(1, 6, context, Random(3)) is None
 
 
@@ -122,10 +122,9 @@ def test_connector_boundaries(route_context: RouteContext) -> None:
 
 
 def test_unreachable(route_context: RouteContext) -> None:
-    result = check_reachability(6, 1, route_context)
-    assert not result.reachable and result.reason == "unreachable"
+    assert not check_reachability(6, 1, route_context)
     assert find_connector(6, 1, route_context, Random(0)) is None
-    assert check_reachability(1, 1, route_context).reason == "same_endpoints"
+    assert not check_reachability(1, 1, route_context)
 
 
 def test_parallel_route(route_context: RouteContext) -> None:

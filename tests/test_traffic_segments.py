@@ -9,7 +9,7 @@ import pytest
 from algorithm.models import RoadEdge
 from data.road_graph import NormalizedRoadData
 from data.traffic import (
-    CoveredInterval, SegmentCollection, SegmentationIssue, VisualSegment,
+    CoveredInterval, SegmentCollection, VisualSegment,
     assign_edge_levels, build_visual_segments,
 )
 
@@ -32,7 +32,7 @@ def road_data(*specs) -> NormalizedRoadData:
 def test_short_street() -> None:
     data = road_data((1, 2, 0, 120, 101, None))
     result = build_visual_segments(data, 500)
-    assert result.issues == () and len(result.segments) == 1
+    assert result.is_valid and len(result.segments) == 1
     segment = result.segments[0]
     assert segment.length_m == 120 and segment.name == "way 101"
     assert [(item.edge_id, item.start_m, item.end_m) for item in segment.coverage] == [
@@ -48,7 +48,7 @@ def test_long_street_split_and_reverse_direction() -> None:
         (4, 3, 0, 300, 101, "Главная"),
     )
     result = build_visual_segments(data, 500)
-    assert result.issues == ()
+    assert result.is_valid
     assert sorted(segment.length_m for segment in result.segments) == [400, 400, 500, 500]
     forward = [segment for segment in result.segments
                if any(item.edge_id[0] < item.edge_id[1] for item in segment.coverage)]
@@ -67,9 +67,9 @@ def test_unnamed_branch_policy_and_equal_name_does_not_join() -> None:
         (5, 6, 0, 100, 103, "Главная"),
     )
     result = build_visual_segments(data, 500)
-    assert result.issues == ()
+    assert result.is_valid
     assert len(result.segments) == 5
-    assert {segment.way_id for segment in result.segments} == {101, 102, 103}
+    assert {segment.segment_id.split(":", 1)[0] for segment in result.segments} == {"101", "102", "103"}
     assert all(len(segment.coverage) == 1 for segment in result.segments)
 
 
@@ -78,7 +78,7 @@ def test_graph_topology_unchanged() -> None:
     before_nodes = deepcopy(dict(data.graph.nodes(data=True)))
     before_edges = deepcopy(tuple(data.graph.edges(keys=True, data=True)))
     result = build_visual_segments(data, 500)
-    assert result.issues == ()
+    assert result.is_valid
     assert dict(data.graph.nodes(data=True)) == before_nodes
     assert tuple(data.graph.edges(keys=True, data=True)) == before_edges
 
@@ -96,9 +96,7 @@ def test_invalid_geometry_is_explicitly_uncovered(geometry) -> None:
     data = replace(data, edges=edges)
     result = build_visual_segments(data, 500)
     assert result.segments == ()
-    assert [(issue.edge_id, issue.reason) for issue in result.issues] == [
-        (edge_id, "invalid_geometry"),
-    ]
+    assert not result.is_valid
 
 
 def coverage_example(lengths: tuple[float, ...]) -> SegmentCollection:
@@ -107,11 +105,11 @@ def coverage_example(lengths: tuple[float, ...]) -> SegmentCollection:
     offset = 0.0
     for index, length in enumerate(lengths):
         segments.append(VisualSegment(
-            f"s{index}", 101, "Пример", ((0.0, 0.0), (0.001, 0.0)), length,
+            f"s{index}", "Пример", ((0.0, 0.0), (0.001, 0.0)), length,
             (CoveredInterval(edge_id, offset, offset + length),),
         ))
         offset += length
-    return SegmentCollection(tuple(segments), (), ((edge_id, offset),))
+    return SegmentCollection(tuple(segments), True, ((edge_id, offset),))
 
 
 def test_dominant_coverage_and_short_closed_part_not_dominant() -> None:
@@ -130,24 +128,24 @@ def test_tie_higher_level_without_tolerance() -> None:
 def test_crossing_roads_independent() -> None:
     first, second = (1, 2, 0), (3, 4, 0)
     coverage = SegmentCollection((
-        VisualSegment("a", 101, "A", ((0.0, 0.0), (1.0, 1.0)), 100,
+        VisualSegment("a", "A", ((0.0, 0.0), (1.0, 1.0)), 100,
                       (CoveredInterval(first, 0, 100),)),
-        VisualSegment("b", 102, "B", ((0.0, 1.0), (1.0, 0.0)), 100,
+        VisualSegment("b", "B", ((0.0, 1.0), (1.0, 0.0)), 100,
                       (CoveredInterval(second, 0, 100),)),
-    ), (), ((first, 100), (second, 100)))
+    ), True, ((first, 100), (second, 100)))
     assert assign_edge_levels(coverage, {"a": 11, "b": 2}) == {first: 11, second: 2}
 
 
 def test_missing_coverage_and_invalid_level_are_errors() -> None:
     edge_id = (1, 2, 0)
-    missing = SegmentCollection((), (), ((edge_id, 100),))
+    missing = SegmentCollection((), True, ((edge_id, 100),))
     with pytest.raises(ValueError, match="Покрытие рёбер не совпадает с целевой сетью"):
         assign_edge_levels(missing, {})
     invalid = coverage_example((100,))
     with pytest.raises(ValueError, match="Уровни пробок"):
         assign_edge_levels(invalid, {"s0": 12})
-    marked = replace(invalid, issues=(SegmentationIssue(edge_id, "missing_coverage"),))
-    with pytest.raises(ValueError, match="непокрытых"):
+    marked = replace(invalid, is_valid=False)
+    with pytest.raises(ValueError):
         assign_edge_levels(marked, {})
     with pytest.raises(ValueError, match="Для проверки покрытия нужны длины целевых рёбер"):
         assign_edge_levels(replace(invalid, target_lengths=()), {})

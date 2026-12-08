@@ -27,10 +27,10 @@ def prepared_state(context: RouteContext) -> UIState:
 
 
 def completed(state: UIState) -> str:
-    handle, error = start_run(state)
-    assert handle is not None and error is None
+    handle = start_run(state)
+    assert handle is not None
     result = run_evolution(handle.run_input)
-    assert result.status == "completed", result.error
+    assert result.status == "completed"
     assert apply_run_completion(state, handle.run_id, result)
     return handle.run_id
 
@@ -64,11 +64,10 @@ def test_three_presets_share_exact_p0_chromosomes(route_context: RouteContext) -
     assert len(state.saved_runs) == 3
 
 
-def test_failed_generation_retains_diagnostic_data(route_context: RouteContext) -> None:
+def test_failed_generation_keeps_only_completed_history(route_context: RouteContext) -> None:
     outcome = run_evolution(production_input(route_context, max_copies=1, attempts_per_slot=1))
-    assert outcome.status == "failed" and outcome.failed_generation is not None
-    assert outcome.failed_generation.attempts >= 1
-    assert outcome.failed_generation.rejections
+    assert outcome.status == "failed"
+    assert outcome.history and all(snapshot.population for snapshot in outcome.history)
 
 
 def test_run_metadata(route_context: RouteContext) -> None:
@@ -77,7 +76,7 @@ def test_run_metadata(route_context: RouteContext) -> None:
     record = state.saved_runs[0]
     assert (record.run_id, record.start, record.end) == (run_id, 1, 6)
     assert record.outcome.best is not None and record.outcome.best.metrics is not None
-    assert record.outcome.stop_reason == "generation_limit"
+    assert record.outcome.status == "completed"
 
 
 def test_same_route_different_presets(route_context: RouteContext) -> None:
@@ -118,7 +117,6 @@ def test_easy_uses_same_p0_and_shared_scales(route_context: RouteContext) -> Non
     state = prepared_state(route_context)
     base = state.base_population.population
     state.initial_population = PopulationResult((base[0], base[1], base[2], base[0]))
-    state.initial_population_preset = "easy"
     switch_preset(state, "easy")
     completed(state)
     record = state.saved_runs[0]
@@ -143,7 +141,7 @@ def test_saved_card_actions_restore_settings_and_p0(route_context: RouteContext)
     state = prepared_state(route_context)
     completed(state)
     record = state.saved_runs[0]
-    state.traffic_segments = SegmentCollection((), ())
+    state.traffic_segments = SegmentCollection((), True)
     shown = []
     state.show_saved_best = lambda run: shown.append(run.run_id)
     switch_preset(state, "fast")

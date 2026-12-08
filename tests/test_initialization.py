@@ -105,7 +105,7 @@ def test_easy_derives_from_common_base_without_mutation(route_context: RouteCont
 
     def eligible(route: Route) -> EligibilityReport:
         length = sum(route_context.graph[u][v][key]["length"] for u, v, key in route.edges)
-        return EligibilityReport(length <= 3, () if length <= 3 else ("easy_length",))
+        return EligibilityReport(length <= 3)
 
     assert any(not eligible(route).eligible for route in base.population)
 
@@ -124,7 +124,7 @@ def test_easy_base_shortage_does_not_publish_partial_population(route_context: R
     base = (Route(((1, 4, 0), (4, 6, 0))),)
     result = generate_initial_population(
         route_context, config, FixedWaypointRng((4,)), by_length,
-        lambda route: EligibilityReport(False, ("easy_time",)), base,
+        lambda route: EligibilityReport(False), base,
     )
     assert result.population == ()
 

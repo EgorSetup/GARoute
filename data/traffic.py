@@ -33,7 +33,6 @@ class VisualSegment:
     """Редактируемый сегмент дороги на карте."""
 
     segment_id: str
-    way_id: int
     name: str
     geometry_lonlat: tuple[tuple[float, float], ...]
     length_m: float
@@ -41,19 +40,11 @@ class VisualSegment:
 
 
 @dataclass(frozen=True, slots=True)
-class SegmentationIssue:
-    """Ошибка, из-за которой дорожный сегмент нельзя редактировать."""
-
-    edge_id: EdgeId
-    reason: str
-
-
-@dataclass(frozen=True, slots=True)
 class SegmentCollection:
-    """Сегменты пробок и результаты проверки их покрытия."""
+    """Сегменты пробок и признак корректного покрытия дорог."""
 
     segments: tuple[VisualSegment, ...]
-    issues: tuple[SegmentationIssue, ...]
+    is_valid: bool
     target_lengths: tuple[tuple[EdgeId, float], ...] = ()
 
 
@@ -193,23 +184,23 @@ def build_visual_segments(
         raise ValueError("Дорожные данные должны быть ориентированным мультиграфом")
     by_way: dict[int, list[EdgeId]] = defaultdict(list)
     geometry_lengths: dict[EdgeId, tuple[float, ...]] = {}
-    issues: list[SegmentationIssue] = []
+    invalid_edges: set[EdgeId] = set()
     target_edges = [edge_id for edge_id in road_data.graph.edges(keys=True)
                     if is_edge_accessible(edge_id, road_data)]
     for edge_id in target_edges:
         edge = road_data.edges.get(edge_id)
         if edge is None:
-            issues.append(SegmentationIssue(edge_id, "missing_normalized_edge"))
+            invalid_edges.add(edge_id)
             continue
         if len(edge.osm_way_ids) != 1:
-            issues.append(SegmentationIssue(edge_id, "ambiguous_way_id"))
+            invalid_edges.add(edge_id)
             continue
         if type(edge.length_m) not in (int, float) or not isfinite(edge.length_m) or edge.length_m <= 0:
-            issues.append(SegmentationIssue(edge_id, "invalid_length"))
+            invalid_edges.add(edge_id)
             continue
         measured = recover(lambda: _geometry_lengths(edge), (ValueError,), lambda error: error)
         if isinstance(measured, ValueError):
-            issues.append(SegmentationIssue(edge_id, "invalid_geometry"))
+            invalid_edges.add(edge_id)
             continue
         geometry_lengths[edge_id] = measured
         by_way[edge.osm_way_ids[0]].append(edge_id)
@@ -230,7 +221,7 @@ def build_visual_segments(
                 if not coverage:
                     return
                 segments.append(VisualSegment(
-                    f"{way_id}:{chain_index}:{part_index}", way_id, name,
+                    f"{way_id}:{chain_index}:{part_index}", name,
                     tuple(geometry), accumulated, tuple(coverage),
                 ))
                 part_index += 1
@@ -262,22 +253,21 @@ def build_visual_segments(
     for segment in segments:
         for interval in segment.coverage:
             covered[interval.edge_id].append(interval)
-    issue_edges = {issue.edge_id for issue in issues}
     for edge_id in target_edges:
-        if edge_id in issue_edges:
+        if edge_id in invalid_edges:
             continue
         intervals = sorted(covered[edge_id], key=lambda item: item.start_m)
         previous = 0.0
         for interval in intervals:
             if interval.start_m != previous or interval.end_m <= interval.start_m:
-                issues.append(SegmentationIssue(edge_id, "invalid_coverage"))
+                invalid_edges.add(edge_id)
                 break
             previous = interval.end_m
         else:
             if previous != road_data.edges[edge_id].length_m:
-                issues.append(SegmentationIssue(edge_id, "missing_coverage"))
+                invalid_edges.add(edge_id)
     return SegmentCollection(
-        tuple(segments), tuple(issues),
+        tuple(segments), not invalid_edges,
         tuple((edge_id, road_data.edges[edge_id].length_m)
               for edge_id in target_edges if edge_id in road_data.edges),
     )
@@ -291,8 +281,8 @@ def assign_edge_levels(
 
     if policy != "dominant_coverage":
         raise ValueError("Неподдерживаемое правило покрытия рёбер")
-    if coverage.issues:
-        raise ValueError(f"После сегментации осталось непокрытых или некорректных рёбер: {len(coverage.issues)}")
+    if not coverage.is_valid:
+        raise ValueError("После сегментации остались непокрытые или некорректные рёбра")
     segment_ids = {segment.segment_id for segment in coverage.segments}
     if len(segment_ids) != len(coverage.segments):
         raise ValueError("Идентификатор сегмента повторяется")

@@ -39,7 +39,7 @@ def test_subroute_endpoints(route_context: RouteContext) -> None:
     parent = Individual(Route(((1, 2, 0), (2, 5, 0), (5, 6, 0))), 3)
     outcome = mutate_subroute(parent, route_context, FixedPairRandom((0, 2)), MutationPolicy(favor_three))
     assert outcome.route == Route(((1, 3, 0), (3, 5, 0), (5, 6, 0)))
-    assert outcome.attempted and outcome.changed
+    assert outcome.changed
     assert validate_route(outcome.route, route_context).valid
     assert parent.route == Route(((1, 2, 0), (2, 5, 0), (5, 6, 0)))
 
@@ -50,14 +50,14 @@ def test_subroute_boundaries(route_context: RouteContext) -> None:
         return 100 if edge == (2, 5, 0) else attributes["length"]
     outcome = mutate_subroute(parent, route_context, FixedPairRandom((1, 2)), MutationPolicy(favor_detour))
     assert outcome.route == parent.route
-    assert outcome.reason == "no_change" and not outcome.changed
+    assert not outcome.changed
 
 
 def test_subroute_no_alternative(route_context: RouteContext) -> None:
     parent = Individual(Route(((1, 4, 0), (4, 6, 0))), 5)
     outcome = mutate_subroute(parent, route_context, FixedPairRandom((1, 2)), MutationPolicy(favor_three))
     assert outcome.route == parent.route
-    assert outcome.reason == "no_change" and outcome.attempted
+    assert not outcome.changed
 
 
 def test_subroute_seed(route_context: RouteContext) -> None:
@@ -76,15 +76,14 @@ def test_subroute_invalid_candidate_falls_back(route_context: RouteContext) -> N
         return 100 if edge == (2, 5, 0) else attributes["length"]
     outcome = mutate_subroute(parent, context, FixedPairRandom((1, 2)), MutationPolicy(avoid_direct))
     assert outcome.route == parent.route
-    assert outcome.reason == "invalid_route" and outcome.rejected_count == 1
-    assert outcome.attempted and not outcome.changed
+    assert not outcome.changed
 
 
 def test_waypoint_mutation(route_context: RouteContext) -> None:
     parent = Individual(Route(((1, 2, 0), (2, 5, 0), (5, 6, 0))), 3)
     outcome = mutate_via_waypoint(parent, route_context, FixedPairWaypointRandom((0, 2), 3), MutationPolicy(favor_three))
     assert outcome.route == Route(((1, 3, 0), (3, 5, 0), (5, 6, 0)))
-    assert outcome.attempted and outcome.changed
+    assert outcome.changed
     assert validate_route(outcome.route, route_context).valid
 
 
@@ -92,7 +91,7 @@ def test_waypoint_unreachable(route_context: RouteContext) -> None:
     parent = Individual(Route(((1, 2, 0), (2, 5, 0), (5, 6, 0))), 3)
     outcome = mutate_via_waypoint(parent, route_context, FixedPairWaypointRandom((1, 2), 4), MutationPolicy(favor_three))
     assert outcome.route == parent.route
-    assert outcome.reason == "waypoint_unreachable" and not outcome.changed
+    assert not outcome.changed
 
 
 def test_waypoint_cycle(route_context: RouteContext) -> None:
@@ -102,7 +101,7 @@ def test_waypoint_cycle(route_context: RouteContext) -> None:
     parent = Individual(Route(((1, 2, 0), (2, 5, 0), (5, 6, 0))), 3)
     outcome = mutate_via_waypoint(parent, context, FixedPairWaypointRandom((1, 2), 1), MutationPolicy(favor_three))
     assert outcome.route == parent.route
-    assert outcome.reason == "invalid_route" and outcome.rejected_count == 1
+    assert not outcome.changed
 
 
 def test_dispatch_selected_method(route_context: RouteContext) -> None:

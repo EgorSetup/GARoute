@@ -86,12 +86,7 @@ def check_easy_constraints(metrics: RouteMetrics, references: EasyReferences,
     time_bound = (1 + limits.time_delta) * references.time_min_s
     if not isfinite(length_bound) or not isfinite(time_bound):
         raise ValueError("Границы пресета «Лёгкий» не являются конечными числами")
-    reasons = []
-    if metrics.length_m > length_bound:
-        reasons.append("easy_length_exceeded")
-    if metrics.time_s > time_bound:
-        reasons.append("easy_time_exceeded")
-    return EligibilityReport(not reasons, tuple(reasons))
+    return EligibilityReport(metrics.length_m <= length_bound and metrics.time_s <= time_bound)
 
 
 @dataclass(frozen=True, slots=True)

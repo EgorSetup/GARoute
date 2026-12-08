@@ -138,14 +138,6 @@ def build_road_data(raw: RawRoadData, *, urban_context: bool = False) -> Normali
     )
 
 
-@dataclass(frozen=True, slots=True)
-class ReachabilityResult:
-    """Результат проверки доступности пути между точками."""
-
-    reachable: bool
-    reason: str | None = None
-
-
 def _traversable(edge: EdgeId, context: RouteContext) -> bool:
     u, v, key = edge
     return (
@@ -261,10 +253,10 @@ def find_connector(
     return _search(start, end, context, rng, incoming, outgoing, weight, complete)
 
 
-def check_reachability(a: Hashable, b: Hashable, context: RouteContext) -> ReachabilityResult:
+def check_reachability(a: Hashable, b: Hashable, context: RouteContext) -> bool:
     """Проверить, существует ли допустимый путь между точками."""
 
     if a == b:
-        return ReachabilityResult(False, "same_endpoints")
+        return False
     route = _search(a, b, context, None, None, None, None, True)
-    return ReachabilityResult(route is not None, None if route is not None else "unreachable")
+    return route is not None
