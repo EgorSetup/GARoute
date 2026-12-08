@@ -3,7 +3,7 @@
 import networkx as nx
 
 from data.restrictions import TurnRules
-from interface.controls import UIState, request_condition_change, select_endpoint
+from interface.controls import UIState, apply_condition_change, select_endpoint
 from interface.map_view import snap_to_node
 
 
@@ -28,22 +28,21 @@ def test_endpoint_snap() -> None:
 
 def test_endpoint_change_applies_without_dialog() -> None:
     state = state_with_roads()
-    request_condition_change(state, select_endpoint(state, "A", 1))
-    request_condition_change(state, select_endpoint(state, "B", 3))
+    apply_condition_change(state, select_endpoint(state, "A", 1))
+    apply_condition_change(state, select_endpoint(state, "B", 3))
     state.saved_runs.append(object())
     state.initial_population = object()
     cleared = []
     state.clear_population_layers = lambda: cleared.append(True)
     change = select_endpoint(state, "B", 4)
-    request_condition_change(state, change)
-    assert state.pending_change is None
+    apply_condition_change(state, change)
     assert state.endpoint_b == 4 and len(state.saved_runs) == 1
     assert state.initial_population is None and cleared == [True]
 
 
 def test_same_or_unreachable_pair_is_rejected() -> None:
     state = state_with_roads()
-    request_condition_change(state, select_endpoint(state, "A", 3))
+    apply_condition_change(state, select_endpoint(state, "A", 3))
     assert "разными" in select_endpoint(state, "B", 3).errors[0]
     assert "нет направленного проезда" in select_endpoint(state, "B", 4).errors[0]
     assert state.endpoint_b is None

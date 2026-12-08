@@ -9,7 +9,6 @@ from algorithm.genetic.evolution import (
     GenerationContext,
     RunInput,
     build_next_generation,
-    process_invalid_candidate,
     run_evolution,
     should_stop,
 )
@@ -68,7 +67,7 @@ def production_input(context: RouteContext, **ga_changes) -> RunInput:
         roads[edge_id] = RoadEdge(edge_id, ((0.0, 0.0), (0.001, 0.001)),
                                   attributes["length"], (1,), {}, 36.0)
     return RunInput(tuple(person.route for person in known_population(context)),
-                    replace(base, ga=ga, fitness=fitness), context, roads, rng_seed=7)
+                    replace(base, ga=ga, fitness=fitness), context, roads)
 
 
 def test_generation_zero_and_max_transitions(route_context: RouteContext) -> None:
@@ -124,15 +123,12 @@ def test_stagnation_on_off(route_context: RouteContext) -> None:
     assert (disabled.stop_reason, disabled.transitions) == ("generation_limit", 5)
 
 
-def test_repeatable_seed_and_frozen_history(route_context: RouteContext) -> None:
+def test_generation_zero_copies_initial_population(route_context: RouteContext) -> None:
     run_input = production_input(route_context, crossover_probability=1,
                                  mutation_probability=1, max_generations=2)
-    first = run_evolution(run_input)
-    second = run_evolution(run_input)
-    assert first.status == second.status == "completed"
-    assert first.history == second.history
-    assert first.best == second.best
-    assert first.history[0].population[0].route == run_input.initial_population[0]
+    result = run_evolution(run_input)
+    assert result.status == "completed"
+    assert tuple(person.route for person in result.history[0].population) == run_input.initial_population
 
 
 def test_partial_failure_preserves_only_complete_history(route_context: RouteContext) -> None:
@@ -185,14 +181,6 @@ def test_duplicate_limit_with_elites(route_context: RouteContext) -> None:
     assert result.error == "attempts_exhausted"
     assert result.population == () and result.accepted_count == 3
     assert dict(result.rejections)["duplicate_limit"] == 2
-
-
-def test_no_repair_called(route_context: RouteContext) -> None:
-    candidate = Route(((1, 2, 0), (2, 3, 0), (3, 5, 0), (5, 6, 0)))
-    report = validate_route(candidate, route_context)
-    assert not report.valid
-    assert process_invalid_candidate(candidate, report) is None
-    assert candidate.edges == ((1, 2, 0), (2, 3, 0), (3, 5, 0), (5, 6, 0))
 
 
 def test_generation_exhaustion(route_context: RouteContext) -> None:

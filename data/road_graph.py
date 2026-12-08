@@ -1,4 +1,4 @@
-"""Связующие пути с учётом входящего ребра и запретов перехода."""
+"""Поиск автомобильных маршрутов с учётом ограничений поворота."""
 
 from dataclasses import dataclass
 from heapq import heappop, heappush
@@ -25,7 +25,7 @@ _GEOD = Geod(ellps="WGS84")
 
 @dataclass(frozen=True, slots=True)
 class NormalizedRoadData:
-    """Граф дорог, направленные рёбра и индексы OSM ways."""
+    """Нормализованный граф дорог и индексы OSM ways."""
 
     graph: nx.MultiDiGraph
     edges: Mapping[EdgeId, RoadEdge]
@@ -34,7 +34,7 @@ class NormalizedRoadData:
 
 
 def _speed_kph(value: object) -> float | None:
-    """Разбирать только однозначное число с явной или стандартной единицей."""
+    """Преобразовать значение скорости в километры в час."""
 
     if isinstance(value, bool) or isinstance(value, (list, tuple, set)):
         return None
@@ -101,7 +101,7 @@ def _selected_speed(attrs: Mapping[str, object]) -> object | None:
 
 
 def build_road_data(raw: RawRoadData, *, urban_context: bool = False) -> NormalizedRoadData:
-    """Нормализовать все полные EdgeId без изменения исходного графа."""
+    """Подготовить рёбра графа для маршрутизации и расчёта."""
 
     graph = raw.graph
     if not isinstance(graph, nx.MultiDiGraph):
@@ -150,7 +150,7 @@ def build_road_data(raw: RawRoadData, *, urban_context: bool = False) -> Normali
 
 @dataclass(frozen=True, slots=True)
 class ReachabilityResult:
-    """Факт достижимости без выдачи готовой особи в P0."""
+    """Результат проверки доступности пути между точками."""
 
     reachable: bool
     reason: str | None = None
@@ -179,8 +179,7 @@ def _search(
         return None
     large_graph = len(context.graph) > 500
     if complete and large_graph:
-        # Обычно достаточно одного состояния на входящее ребро. Если быстрый
-        # поиск отсёк нужную альтернативу, ниже остаётся ограниченный полный.
+        # При необходимости после быстрого поиска запускается ограниченный полный.
         quick = _search(start, end, context, rng, incoming, outgoing, weight, False)
         if quick is not None:
             return quick
@@ -199,7 +198,7 @@ def _search(
 
     def enqueue(cost: float, neighbor: Hashable, edge_id: EdgeId,
                 path: tuple[EdgeId, ...], visited: frozenset[Hashable]) -> None:
-        """Отсекать только путь, доминируемый по стоимости и посещённым вершинам."""
+        """Добавить в очередь состояние, если оно улучшает поиск."""
 
         nonlocal label_count
 
@@ -267,18 +266,13 @@ def find_connector(
     weight: EdgeWeight | None = None,
     complete: bool = False,
 ) -> Route | None:
-    """Искать простой подмаршрут; быстрый отказ не доказывает недостижимость.
-
-    complete=True сохраняет альтернативы с разными посещёнными вершинами.
-    На городском графе сначала применяется быстрый поиск, а запасной полный
-    ограничен числом меток, чтобы сервер не исчерпал память.
-    """
+    """Найти допустимый путь между точками быстрым или полным поиском."""
 
     return _search(start, end, context, rng, incoming, outgoing, weight, complete)
 
 
 def check_reachability(a: Hashable, b: Hashable, context: RouteContext) -> ReachabilityResult:
-    """Проверить доступность без записи найденного пути в популяцию."""
+    """Проверить, существует ли допустимый путь между точками."""
 
     if a == b:
         return ReachabilityResult(False, "same_endpoints")

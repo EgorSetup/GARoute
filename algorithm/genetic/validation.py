@@ -5,7 +5,7 @@ from data.restrictions import is_turn_allowed
 
 
 def validate_route(route: Route, context: RouteContext) -> RouteValidationReport:
-    """Собрать жёсткие нарушения без исправления и изменения входных объектов."""
+    """Проверить маршрут и вернуть найденные нарушения."""
 
     errors: list[str] = []
     if context.start == context.end:

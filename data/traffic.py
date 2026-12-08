@@ -1,4 +1,4 @@
-"""Замедление Q02 и визуальные дорожные сегменты с происхождением OSM."""
+"""Модель скорости и редактируемые сегменты пробок."""
 
 from collections import defaultdict
 from dataclasses import dataclass
@@ -21,7 +21,7 @@ _GEOD = Geod(ellps="WGS84")
 
 @dataclass(frozen=True, slots=True)
 class CoveredInterval:
-    """Покрытие направленного ребра в метрах от его начала."""
+    """Часть ребра, покрытая дорожным сегментом пробок."""
 
     edge_id: EdgeId
     start_m: float
@@ -30,7 +30,7 @@ class CoveredInterval:
 
 @dataclass(frozen=True, slots=True)
 class VisualSegment:
-    """Одна редактируемая часть направленной цепочки OSM way."""
+    """Редактируемый сегмент дороги на карте."""
 
     segment_id: str
     way_id: int
@@ -42,7 +42,7 @@ class VisualSegment:
 
 @dataclass(frozen=True, slots=True)
 class SegmentationIssue:
-    """Ребро остаётся недоступным для правки до исправления источника."""
+    """Ошибка, из-за которой дорожный сегмент нельзя редактировать."""
 
     edge_id: EdgeId
     reason: str
@@ -50,7 +50,7 @@ class SegmentationIssue:
 
 @dataclass(frozen=True, slots=True)
 class SegmentCollection:
-    """Полные сегменты и явные ошибки покрытия доступных рёбер."""
+    """Сегменты пробок и результаты проверки их покрытия."""
 
     segments: tuple[VisualSegment, ...]
     issues: tuple[SegmentationIssue, ...]
@@ -58,7 +58,7 @@ class SegmentCollection:
 
 
 def modeled_default_levels(coverage: SegmentCollection, roads: NormalizedRoadData) -> dict[str, int]:
-    """Детерминированная учебная модель: зелёные участки и локальные замедления у узлов."""
+    """Создать начальные уровни пробок с замедлением у перекрёстков."""
 
     graph = roads.graph
     junctions = {
@@ -87,7 +87,7 @@ def _edge_order(edge_id: EdgeId) -> str:
 
 
 def _geometry_lengths(edge: RoadEdge) -> tuple[float, ...]:
-    """Накопленные геодезические длины вершин полилинии."""
+    """Рассчитать длины частей геометрической линии."""
 
     points = edge.geometry_lonlat
     if not isinstance(points, (tuple, list)) or len(points) < 2 or any(
@@ -127,7 +127,7 @@ def _point_at(points: tuple[tuple[float, float], ...], distances: tuple[float, .
 
 def _slice_geometry(edge: RoadEdge, distances: tuple[float, ...],
                     start_m: float, end_m: float) -> tuple[tuple[float, float], ...]:
-    """Вырезать геометрию по долям нормализованной длины ребра."""
+    """Вырезать часть линии дороги по её длине."""
 
     start = distances[-1] * start_m / edge.length_m
     end = distances[-1] * end_m / edge.length_m
@@ -140,7 +140,7 @@ def _slice_geometry(edge: RoadEdge, distances: tuple[float, ...],
 
 
 def _chains(edges: tuple[EdgeId, ...]) -> tuple[tuple[EdgeId, ...], ...]:
-    """Продлевать way только при единственном неразворотном продолжении."""
+    """Собрать последовательные рёбра одной дороги в цепочки."""
 
     incoming: dict[object, list[EdgeId]] = defaultdict(list)
     outgoing: dict[object, list[EdgeId]] = defaultdict(list)
@@ -182,7 +182,7 @@ def build_visual_segments(
     road_data: NormalizedRoadData, segment_length: float,
     street_policy: str = "osm_way",
 ) -> SegmentCollection:
-    """Нарезать доступные направленные way, сохранив интервалы исходных рёбер."""
+    """Разбить дороги на редактируемые сегменты пробок."""
 
     if (type(segment_length) not in (int, float) or not isfinite(segment_length)
             or segment_length <= 0):
@@ -287,7 +287,7 @@ def assign_edge_levels(
     coverage: SegmentCollection, segment_levels: Mapping[str, int],
     policy: str = "dominant_coverage",
 ) -> dict[EdgeId, int]:
-    """Назначить уровень сегмента с наибольшим покрытием направленного ребра."""
+    """Назначить рёбрам уровни покрывающих их сегментов."""
 
     if policy != "dominant_coverage":
         raise ValueError("unsupported coverage policy")
@@ -342,7 +342,7 @@ def assign_edge_levels(
 
 
 def speed_factor(level: int, factors: Mapping[int, float] = TRAFFIC_SPEED_FACTORS) -> float:
-    """Вернуть k(n) для 1–10; закрытие 11 обрабатывать до деления."""
+    """Вернуть коэффициент скорости для уровня пробки."""
 
     if type(level) is not int or not 1 <= level <= 11:
         raise ValueError(f"invalid traffic level: {level!r}")

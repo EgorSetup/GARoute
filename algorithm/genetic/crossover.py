@@ -7,7 +7,7 @@ from algorithm.models import Individual, OperatorOutcome, Route, RouteContext
 
 
 def _internal_vertices(route: Route) -> tuple[object, ...]:
-    """Вершины после каждого ребра, кроме конечной B."""
+    """Вернуть промежуточные вершины маршрута."""
 
     return tuple(edge[1] for edge in route.edges[:-1])
 
@@ -15,7 +15,7 @@ def _internal_vertices(route: Route) -> tuple[object, ...]:
 def crossover(
     parent_a: Individual, parent_b: Individual, context: RouteContext, rng: Random,
 ) -> OperatorOutcome:
-    """Обменять окончания на допустимой общей вершине или вернуть родителя A."""
+    """Обменять части маршрутов в общей допустимой вершине."""
 
     if not validate_route(parent_a.route, context).valid or not validate_route(parent_b.route, context).valid:
         raise ValueError("crossover parents must be valid routes")

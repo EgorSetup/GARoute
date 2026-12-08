@@ -1,4 +1,4 @@
-"""Общие структуры расчёта, не зависящие от интерфейса."""
+"""Структуры данных маршрутизации и генетического алгоритма."""
 
 from dataclasses import dataclass
 from typing import Hashable, Mapping, TYPE_CHECKING
@@ -13,7 +13,7 @@ EdgeId = tuple[Hashable, Hashable, Hashable]
 
 @dataclass(frozen=True, slots=True)
 class RoadEdge:
-    """Нормализованное ребро для маршрутизации и оценки."""
+    """Нормализованное дорожное ребро и его OSM-атрибуты."""
 
     edge_id: EdgeId
     geometry_lonlat: tuple[tuple[float, float], ...]
@@ -25,14 +25,14 @@ class RoadEdge:
 
 @dataclass(frozen=True, slots=True)
 class Route:
-    """Хромосома: упорядоченные направленные рёбра с полными ключами."""
+    """Последовательность направленных рёбер маршрута."""
 
     edges: tuple[EdgeId, ...]
 
 
 @dataclass(frozen=True, slots=True)
 class RouteMetrics:
-    """Три измерения маршрута; J хранится отдельно в Individual."""
+    """Длина, время и сложность маршрута."""
 
     length_m: float
     time_s: float
@@ -41,7 +41,7 @@ class RouteMetrics:
 
 @dataclass(frozen=True, slots=True)
 class EasyReferences:
-    """Отдельные от нормализации минимумы для двух ограничений новичка."""
+    """Минимальные длина и время для пресета «Лёгкий»."""
 
     length_min_m: float
     time_min_s: float
@@ -49,7 +49,7 @@ class EasyReferences:
 
 @dataclass(frozen=True, slots=True)
 class EasyLimits:
-    """Разрешённые доли превышения L_min и T_min, Q05 VERIFY."""
+    """Допустимое превышение минимальной длины и времени."""
 
     length_delta: float
     time_delta: float
@@ -57,7 +57,7 @@ class EasyLimits:
 
 @dataclass(frozen=True, slots=True)
 class EligibilityReport:
-    """Результат жёсткого фильтра без изменения стоимости J."""
+    """Результат проверки пригодности маршрута."""
 
     eligible: bool
     reasons: tuple[str, ...] = ()
@@ -65,7 +65,7 @@ class EligibilityReport:
 
 @dataclass(frozen=True, slots=True)
 class Individual:
-    """Маршрут с обычной J и отдельной пригодностью для итогового выбора."""
+    """Маршрут, его стоимость и пригодность."""
 
     route: Route
     j: float
@@ -76,7 +76,7 @@ class Individual:
 
 @dataclass(frozen=True, slots=True)
 class GenerationEvent:
-    """Факт операции или приёма без геометрии отвергнутого кандидата."""
+    """Запись об операции над особью или её приёме."""
 
     kind: str
     parents: tuple[int, ...] = ()
@@ -89,7 +89,7 @@ class GenerationEvent:
 
 @dataclass(frozen=True, slots=True)
 class OperatorOutcome:
-    """Результат оператора с разделением попытки, изменения и отказов."""
+    """Результат работы генетического оператора."""
 
     route: Route
     attempted: bool
@@ -100,7 +100,7 @@ class OperatorOutcome:
 
 @dataclass(frozen=True, slots=True)
 class RouteContext:
-    """Неизменяемые для проверки условия одного поиска."""
+    """Граф, точки маршрута и правила поворотов для поиска."""
 
     graph: "MultiDiGraph"
     start: Hashable
@@ -111,7 +111,7 @@ class RouteContext:
 
 @dataclass(frozen=True, slots=True)
 class RouteValidationReport:
-    """Коды всех обнаруженных жёстких нарушений маршрута."""
+    """Коды нарушений, найденных при проверке маршрута."""
 
     codes: tuple[str, ...] = ()
 
@@ -122,7 +122,7 @@ class RouteValidationReport:
 
 @dataclass(frozen=True, slots=True)
 class GAConfig:
-    """Настройки генетического алгоритма с утверждёнными стартовыми значениями."""
+    """Параметры генетического алгоритма."""
 
     population_size: int = 10
     elite_count: int = 2
@@ -137,29 +137,29 @@ class GAConfig:
     max_waypoints: int = 4
     segment_length_m: float = 500.0
     mutation_method: str = "A"
-    random_weight_strength: float | None = 1.0  # Q06-C VERIFY: 2^U(-s,s)
-    stagnation_window: int | None = 10  # Q06-C VERIFY
+    random_weight_strength: float | None = 1.0  # Разброс случайного множителя веса ребра.
+    stagnation_window: int | None = 10  # Поколения без улучшения до остановки.
     stagnation_enabled: bool = False
 
 
 @dataclass(frozen=True, slots=True)
 class FitnessConfig:
-    """Параметры стоимости; неутверждённые числа остаются пустыми."""
+    """Пресет, веса, штрафы и нормализация стоимости."""
 
     preset: str | None = None
-    weights: tuple[float, float, float] | None = None  # T, L, C
+    weights: tuple[float, float, float] | None = None  # Время, длина, сложность.
     penalties: tuple[float, ...] | None = None
     normalization_mode: str | None = None
     time_reference_s: float | None = None
     length_reference_m: float | None = None
     complexity_reference: float | None = None
-    easy_length_delta: float | None = None  # Q05-C VERIFY, default_config задаёт 0.5
-    easy_time_delta: float | None = None  # Q05-C VERIFY
+    easy_length_delta: float | None = None  # Допустимое превышение длины для пресета «Лёгкий».
+    easy_time_delta: float | None = None  # Допустимое превышение времени для пресета «Лёгкий».
 
 
 @dataclass(frozen=True, slots=True)
 class AppConfig:
-    """Снимок настроек расчёта для проверки перед запуском."""
+    """Настройки одного расчёта."""
 
     ga: GAConfig
     fitness: FitnessConfig
@@ -167,7 +167,7 @@ class AppConfig:
 
 @dataclass(frozen=True, slots=True)
 class ConditionKey:
-    """Общие условия серии; пресет и вычисленные эталоны в ключ не входят."""
+    """Ключ общих условий сравниваемых запусков."""
 
     graph_version: int
     graph_identity: int | None
@@ -184,19 +184,19 @@ class ConditionKey:
 
 @dataclass(frozen=True, slots=True)
 class ValidationReport:
-    """Ошибки чисел и открытые решения, препятствующие расчёту."""
+    """Ошибки введённых параметров и недостающие данные."""
 
     errors: tuple[str, ...] = ()
     unresolved: tuple[str, ...] = ()
 
     @property
     def is_valid(self) -> bool:
-        """Вернуть True, если введённые значения структурно допустимы."""
+        """Вернуть True, если в параметрах нет ошибок."""
 
         return not self.errors
 
     @property
     def ready_for_run(self) -> bool:
-        """Запретить расчёт при ошибках или неразрешённых параметрах."""
+        """Проверить, можно ли запускать расчёт."""
 
         return self.is_valid and not self.unresolved

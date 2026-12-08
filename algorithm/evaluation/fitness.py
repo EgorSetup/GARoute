@@ -1,4 +1,4 @@
-"""Длина, время и одна формула безразмерной стоимости маршрута."""
+"""Расчёт длины, времени и стоимости маршрута."""
 
 from dataclasses import dataclass, field
 from math import fsum, isclose, isfinite
@@ -36,7 +36,7 @@ def _valid_weights(weights: object) -> bool:
 
 
 def resolve_preset(name: str, custom_weights: Weights | None = None) -> Weights:
-    """Вернуть веса T/L/C; готовые пресеты не принимают ручную подмену."""
+    """Вернуть веса выбранного пресета для расчёта стоимости маршрута."""
 
     if name in PRESET_WEIGHTS:
         weights = PRESET_WEIGHTS[name]
@@ -51,7 +51,7 @@ def resolve_preset(name: str, custom_weights: Weights | None = None) -> Weights:
 
 def evaluate_cost(metrics: RouteMetrics, weights: Weights,
                   scales: NormalizationScales) -> float:
-    """Вычислить J=wT·T/Tref+wL·L/Lref+wC·C/Cref; меньший J лучше."""
+    """Рассчитать стоимость маршрута по времени, длине и сложности."""
 
     if not _valid_weights(weights):
         raise ValueError("invalid fitness weights")
@@ -71,7 +71,7 @@ def evaluate_cost(metrics: RouteMetrics, weights: Weights,
 
 def check_easy_constraints(metrics: RouteMetrics, references: EasyReferences,
                            limits: EasyLimits) -> EligibilityReport:
-    """Проверить оба жёстких предела; нарушение не превращать в штраф J."""
+    """Проверить ограничения пресета «Лёгкий» по длине и времени."""
 
     values = (metrics.length_m, metrics.time_s, references.length_min_m,
               references.time_min_s, limits.length_delta, limits.time_delta)
@@ -96,7 +96,7 @@ def check_easy_constraints(metrics: RouteMetrics, references: EasyReferences,
 
 @dataclass(frozen=True, slots=True)
 class TimeModel:
-    """Нормализованные рёбра и фактические уровни для одного расчёта."""
+    """Скорости и уровни пробок для оценки маршрутов."""
 
     roads: Mapping[EdgeId, RoadEdge]
     levels: Mapping[EdgeId, int] = field(default_factory=dict)
@@ -104,7 +104,7 @@ class TimeModel:
 
 
 def resolve_speed(edge: RoadEdge, model: TimeModel) -> float | None:
-    """Вернуть допустимую скорость ребра в км/ч."""
+    """Вернуть допустимую скорость ребра в километрах в час."""
 
     speed = edge.speed_kph
     if type(speed) in (int, float) and isfinite(speed) and speed > 0:
@@ -127,7 +127,7 @@ def _valid_edges(route: Route, context: RouteContext, model: TimeModel):
 
 
 def calculate_length(route: Route, context: RouteContext, time_model: TimeModel) -> float:
-    """Сумма нормализованных длин в метрах, только для допустимого маршрута."""
+    """Сложить длины рёбер допустимого маршрута."""
 
     total = 0.0
     for edge_id, edge, _ in _valid_edges(route, context, time_model):
@@ -140,7 +140,7 @@ def calculate_length(route: Route, context: RouteContext, time_model: TimeModel)
 
 
 def calculate_travel_time(route: Route, context: RouteContext, time_model: TimeModel) -> float:
-    """Σ 3.6·L/(v·k) секунд; дополнительных задержек Q02 нет."""
+    """Рассчитать время пути с учётом скоростей и пробок."""
 
     total = 0.0
     for edge_id, edge, factor in _valid_edges(route, context, time_model):
@@ -156,7 +156,7 @@ def calculate_travel_time(route: Route, context: RouteContext, time_model: TimeM
 
 
 def all_required_speeds_known(context: RouteContext, time_model: TimeModel) -> bool:
-    """Проверить наличие скорости на каждом доступном и открытом ребре."""
+    """Проверить наличие скорости на каждом нужном для расчёта ребре."""
 
     for edge_id in context.graph.edges(keys=True):
         if edge_id in context.closed_edges or time_model.levels.get(edge_id, 1) == 11:
@@ -172,7 +172,7 @@ def all_required_speeds_known(context: RouteContext, time_model: TimeModel) -> b
 
 
 def compute_easy_references(context: RouteContext, time_model: TimeModel) -> EasyReferences:
-    """Найти L_min и T_min отдельными полными поисками при одних дорожных условиях."""
+    """Найти минимальную длину и время пути в текущих дорожных условиях."""
 
     if not all_required_speeds_known(context, time_model):
         raise ValueError("Неизвестна скорость на доступной дороге")

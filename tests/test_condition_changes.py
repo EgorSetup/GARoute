@@ -1,4 +1,4 @@
-"""Изменения условий применяются без окна, карточки остаются."""
+"""Изменения условий сохраняют карточки предыдущих запусков."""
 
 import pytest
 
@@ -7,7 +7,7 @@ from algorithm.models import RouteContext
 from data.traffic import CoveredInterval, SegmentCollection, VisualSegment
 from interface.controls import (
     UIState, propose_fitness_change, propose_penalty_change, propose_setting_change,
-    propose_traffic_edit, request_condition_change, select_endpoint,
+    propose_traffic_edit, apply_condition_change, select_endpoint,
 )
 from interface.run_state import apply_run_completion, start_run
 from test_results import completed, prepared_state
@@ -16,7 +16,7 @@ from test_results import completed, prepared_state
 def two_run_state(context: RouteContext) -> UIState:
     state = prepared_state(context)
     completed(state)
-    request_condition_change(state, propose_fitness_change(state, "preset", "fast"))
+    apply_condition_change(state, propose_fitness_change(state, "preset", "fast"))
     completed(state)
     return state
 
@@ -43,8 +43,7 @@ def test_change_preserves_cards_and_clears_current(route_context: RouteContext, 
     saved = tuple(state.saved_runs)
     change = changes[kind]()
     assert not change.errors
-    assert not request_condition_change(state, change).errors
-    assert state.pending_change is None
+    assert not apply_condition_change(state, change).errors
     assert tuple(state.saved_runs) == saved
     assert len(state.saved_runs) == 2 and state.generation_history
     assert state.selected_run_id == saved[-1].run_id
@@ -58,7 +57,7 @@ def test_preset_switch_keeps_current_p0_and_cards(route_context: RouteContext) -
     state = two_run_state(route_context)
     population = state.base_population
     saved = tuple(state.saved_runs)
-    request_condition_change(state, propose_fitness_change(state, "preset", "short"))
+    apply_condition_change(state, propose_fitness_change(state, "preset", "short"))
     assert state.base_population is population
     assert tuple(state.saved_runs) == saved
     assert state.generation_history
@@ -66,7 +65,7 @@ def test_preset_switch_keeps_current_p0_and_cards(route_context: RouteContext) -
 
 def test_fixed_preset_weight_edit_becomes_custom() -> None:
     state = UIState()
-    request_condition_change(state, propose_fitness_change(state, "weights", (80, 10, 10)))
+    apply_condition_change(state, propose_fitness_change(state, "weights", (80, 10, 10)))
     assert state.config.fitness.preset == "custom"
     assert state.config.fitness.weights == (0.8, 0.1, 0.1)
 
@@ -76,7 +75,7 @@ def test_active_run_rejects_parameter_change(route_context: RouteContext) -> Non
     handle, error = start_run(state)
     assert handle is not None and error is None
     proposal = propose_setting_change(state, "population_size", 5)
-    assert request_condition_change(state, proposal).errors
+    assert apply_condition_change(state, proposal).errors
     outcome = run_evolution(handle.run_input)
     assert apply_run_completion(state, handle.run_id, outcome)
     assert not apply_run_completion(state, handle.run_id, outcome)

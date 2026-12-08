@@ -1,4 +1,4 @@
-"""Карта Leaflet и проверяемые режимы её событий."""
+"""Карта GARoute и дорожные слои."""
 
 import asyncio
 import json
@@ -31,7 +31,7 @@ from data.restrictions import apply_access_to_graph, build_forbidden_turns
 from data.road_graph import NormalizedRoadData, build_road_data
 from data.traffic import assign_edge_levels, build_visual_segments, modeled_default_levels
 from interface.controls import (
-    UIState, request_condition_change,
+    UIState, apply_condition_change,
     propose_traffic_edit, reset_traffic, select_endpoint,
 )
 from errors import mark_page_error, osm_error, recover, run_worker, russian_error
@@ -48,7 +48,7 @@ TRAFFIC_COLORS = (
 
 
 def set_map_mode(state: UIState, mode: str) -> bool:
-    """Включить ровно один режим карты."""
+    """Выбрать режим взаимодействия с картой."""
 
     if mode not in MAP_MODES:
         return False
@@ -60,13 +60,13 @@ def set_map_mode(state: UIState, mode: str) -> bool:
 
 @dataclass(slots=True)
 class MapHandle:
-    """Элемент карты."""
+    """Карта и её основные слои."""
 
     element: Leaflet
 
 
 def snap_to_node(coords: tuple[float, float], graph: nx.MultiDiGraph, endpoint: str) -> object | None:
-    """Найти ближайшую доступную вершину к клику Leaflet (lat, lon)."""
+    """Найти ближайшую дорожную вершину к точке на карте."""
 
     lat, lon = coords
     if endpoint not in ("A", "B") or not all(isfinite(value) for value in coords):
@@ -85,7 +85,7 @@ def snap_to_node(coords: tuple[float, float], graph: nx.MultiDiGraph, endpoint: 
 
 @lru_cache(maxsize=2)
 def _prepare_roads(segment_length: float):
-    """Подготовить геометрию и запреты в рабочем потоке вне UI."""
+    """Подготовить данные дорог и запреты поворотов для интерфейса."""
 
     raw = load_road_network()
     def prepare():
@@ -106,7 +106,7 @@ def _prepare_roads(segment_length: float):
 
 
 def _road_geojson(roads: NormalizedRoadData, graph: nx.MultiDiGraph, accessible: bool) -> dict:
-    """Собрать один слой Leaflet из всех рёбер нужного статуса."""
+    """Построить GeoJSON-слой выбранных дорожных рёбер."""
 
     features = [
         {"type": "Feature", "geometry": {"type": "LineString", "coordinates": edge.geometry_lonlat}}
@@ -117,7 +117,7 @@ def _road_geojson(roads: NormalizedRoadData, graph: nx.MultiDiGraph, accessible:
 
 
 def route_geometry(route: Route, roads: NormalizedRoadData) -> list[list[float]]:
-    """Собрать полилинию особи по исходной направленной геометрии рёбер."""
+    """Получить координаты маршрута из геометрий дорожных рёбер."""
 
     coordinates: list[list[float]] = []
     for edge_id in route.edges:
@@ -129,7 +129,7 @@ def route_geometry(route: Route, roads: NormalizedRoadData) -> list[list[float]]
 
 def render_population(map_element: Leaflet, population: Sequence[Route],
                       roads: NormalizedRoadData, existing_layers: Sequence[object] = ()) -> list[object]:
-    """Заменить, а не накопить, линии P0 по направленным геометриям."""
+    """Показать начальную популяцию на карте."""
 
     for layer in existing_layers:
         map_element.remove_layer(layer)
@@ -148,7 +148,7 @@ def render_population(map_element: Leaflet, population: Sequence[Route],
 
 
 def clear_run_layers(map_element: Leaflet, layers: list[object]) -> None:
-    """Удалить предыдущий кадр до показа следующего."""
+    """Очистить линии текущего расчёта на карте."""
 
     for layer in layers:
         map_element.remove_layer(layer)
@@ -158,7 +158,7 @@ def clear_run_layers(map_element: Leaflet, layers: list[object]) -> None:
 def render_frame(map_element: Leaflet, snapshot: GenerationSnapshot,
                  previous: GenerationSnapshot | None, roads: NormalizedRoadData,
                  existing_layers: list[object]) -> list[object]:
-    """Показать фактические маршруты кадра и их сохранённое происхождение."""
+    """Показать маршруты выбранного поколения."""
 
     clear_run_layers(map_element, existing_layers)
     for styled in generation_layers(snapshot, previous):
@@ -176,7 +176,7 @@ def render_frame(map_element: Leaflet, snapshot: GenerationSnapshot,
 
 
 def create_map(state: UIState) -> MapHandle:
-    """Показать область, реальные дороги и привязанные к графу точки A/B."""
+    """Создать карту дорог с точками A и B."""
 
     with ui.element("div").classes("map-stage"):
         west, south, east, north = GAROUTE_BBOX
@@ -251,8 +251,7 @@ def create_map(state: UIState) -> MapHandle:
         state.refresh_run_overlays = refresh_run_overlays
 
         def show_saved_best(record: SavedRun) -> None:
-            # Clear every category of route overlay before drawing the saved
-            # run's actual global best, independently of the playback frame.
+            # Удалить старые маршруты перед показом лучшего результата запуска.
             clear_run_layers(map_element, population_layers)
             clear_run_layers(map_element, playback_layers)
             clear_run_layers(map_element, run_layers)
@@ -320,7 +319,7 @@ def create_map(state: UIState) -> MapHandle:
         state.clear_population_layers = clear_population
 
         def submit_traffic(proposal) -> None:
-            result = request_condition_change(state, proposal)
+            result = apply_condition_change(state, proposal)
             if result.errors:
                 set_error(True)
             else:
@@ -568,7 +567,7 @@ def create_map(state: UIState) -> MapHandle:
                 set_error(True)
                 return
             proposal = select_endpoint(state, endpoint, node)
-            result = request_condition_change(state, proposal)
+            result = apply_condition_change(state, proposal)
             if result.errors:
                 set_error(True)
             else:

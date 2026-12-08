@@ -1,4 +1,4 @@
-"""Мутация маршрута без ремонта и изменения родителя."""
+"""Операции замены части маршрута."""
 
 from dataclasses import dataclass
 from random import Random
@@ -11,7 +11,7 @@ from data.road_graph import find_connector
 
 @dataclass(frozen=True, slots=True)
 class MutationPolicy:
-    """Весовая стратегия передаётся извне; производственного default пока нет."""
+    """Стратегии выбора маршрута для мутации."""
 
     weight_strategy: Callable[[EdgeId, Mapping[str, object], Random], float]
 
@@ -19,7 +19,7 @@ class MutationPolicy:
 def mutate_subroute(
     individual: Individual, context: RouteContext, rng: Random, policy: MutationPolicy,
 ) -> OperatorOutcome:
-    """Один раз выбрать две вершины и попробовать заменить участок пути."""
+    """Попробовать заменить участок маршрута другим путём."""
 
     parent = individual.route
     if not validate_route(parent, context).valid:
@@ -52,7 +52,7 @@ def mutate_subroute(
 def mutate_via_waypoint(
     individual: Individual, context: RouteContext, rng: Random, policy: MutationPolicy,
 ) -> OperatorOutcome:
-    """Один раз заменить участок маршрутом через случайную вершину."""
+    """Заменить участок маршрутом через промежуточную вершину."""
 
     parent = individual.route
     if not validate_route(parent, context).valid:
@@ -92,7 +92,7 @@ def mutate(
     method: str, individual: Individual, context: RouteContext, rng: Random,
     policy: MutationPolicy,
 ) -> OperatorOutcome:
-    """Вызвать настроенный метод с единым контрактом результата."""
+    """Выполнить выбранный вид мутации."""
 
     if method == "A":
         return mutate_subroute(individual, context, rng, policy)

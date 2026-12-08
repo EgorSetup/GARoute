@@ -30,7 +30,7 @@ class StyledRoute:
 
 def generation_layers(snapshot: GenerationSnapshot,
                       previous: GenerationSnapshot | None = None) -> tuple[StyledRoute, ...]:
-    """Показать только реально принятые и выбывшие маршруты выбранного шага."""
+    """Разделить маршруты поколения по результату отбора."""
     sources = {
         event.child_index: event.origin or "unknown"
         for event in snapshot.events

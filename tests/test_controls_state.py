@@ -10,9 +10,7 @@ from interface.controls import (
     propose_setting_change,
     propose_penalty_change,
     propose_settings_reset,
-    request_condition_change,
-    cancel_change,
-    confirm_change,
+    apply_condition_change,
     validate_scales,
 )
 from config import default_config, penalty_catalog
@@ -40,11 +38,11 @@ def test_run_indicator_shows_only_busy_or_error() -> None:
 
 def test_config_roundtrip() -> None:
     state = UIState()
-    pending = propose_setting_change(state, "population_size", 12)
+    proposal = propose_setting_change(state, "population_size", 12)
 
-    assert pending.errors == ()
+    assert proposal.errors == ()
     assert state.config.ga.population_size == 10  # Предложение ещё не применено.
-    apply_setting_change(state, pending)
+    apply_setting_change(state, proposal)
     assert state.config.ga.population_size == 12
     assert propose_setting_change(state, "population_size", 13).errors
     two = propose_setting_change(state, "population_size", 2)
@@ -58,7 +56,7 @@ def test_config_roundtrip() -> None:
     assert state.config.ga.crossover_probability == 0.65
 
 
-def test_settings_reset_preserves_map_conditions_and_confirms_results() -> None:
+def test_settings_reset_preserves_map_conditions_and_saved_results() -> None:
     state = UIState()
     state.endpoint_a, state.endpoint_b = 1, 2
     state.segment_levels["road"] = 3
@@ -69,8 +67,7 @@ def test_settings_reset_preserves_map_conditions_and_confirms_results() -> None:
     state.initial_population = object()
     state.saved_runs.append(object())
 
-    request_condition_change(state, propose_settings_reset(state))
-    assert state.pending_change is None
+    apply_condition_change(state, propose_settings_reset(state))
 
     assert state.config == default_config()
     assert state.custom_weights is None
@@ -146,8 +143,7 @@ def test_switch_preset_refreshes_state_without_clearing_population() -> None:
     state.initial_population = object()
     refreshed = []
     state.refresh_run = lambda: refreshed.append(True)
-    request_condition_change(state, propose_fitness_change(state, "preset", "short"))
-    assert state.pending_change is None
+    apply_condition_change(state, propose_fitness_change(state, "preset", "short"))
     assert state.initial_population is not None
     assert state.config.fitness.preset == "short"
     assert refreshed == [True]
@@ -165,7 +161,7 @@ def test_manual_scales_positive() -> None:
     assert state.config.fitness.length_reference_m is None
 
 
-def test_auto_scales_pending() -> None:
+def test_auto_scales_keep_references_empty() -> None:
     state = UIState()
     assert apply_setting_change(state, propose_fitness_change(state, "normalization_mode", "auto"))
     assert state.config.fitness.time_reference_s is None
@@ -179,19 +175,17 @@ def test_reduced_penalty_catalog() -> None:
     assert tuple(item.id for item in catalog) == (
         "P02", "P03", "P10", "P11", "P12", "P13")
     assert len({item.name for item in catalog}) == 6
-    assert all(item.evidence_note for item in catalog)
     assert catalog[2].name == "Пересечение трамвайных путей"
     assert catalog[2].working_points == 5
 
 
-def test_penalty_change_applies_without_confirmation() -> None:
+def test_penalty_change_applies_immediately() -> None:
     state = UIState()
     assert state.config.fitness.penalties[0] == 5
     assert propose_penalty_change(state, 0, 16).errors
     assert propose_penalty_change(state, 0, float("nan")).errors
     state.initial_population = object()
-    pending = propose_penalty_change(state, 0, 4)
-    request_condition_change(state, pending)
-    assert state.pending_change is None
+    proposal = propose_penalty_change(state, 0, 4)
+    apply_condition_change(state, proposal)
     assert state.config.fitness.penalties[0] == 4
     assert state.initial_population is None

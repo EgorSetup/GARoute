@@ -33,7 +33,7 @@ class CostStatistics:
 
 
 def cost_statistics(history: Sequence[GenerationSnapshot]) -> tuple[CostStatistics, ...]:
-    """Min/mean/median/max J полной сохранённой популяции."""
+    """Рассчитать статистику стоимости маршрутов."""
     return tuple(CostStatistics(
         snapshot.generation,
         min((person.j for person in snapshot.population if person.eligible), default=None),
@@ -44,7 +44,7 @@ def cost_statistics(history: Sequence[GenerationSnapshot]) -> tuple[CostStatisti
 
 
 def diversity_percentage(population: Sequence[Individual]) -> float:
-    """Среднее попарное расстояние Жаккара направленных EdgeId в процентах."""
+    """Рассчитать разнообразие маршрутов по общим рёбрам."""
     count = len(population)
     if count < 2:
         return 0.0
@@ -131,7 +131,7 @@ BUILDERS = (build_convergence_chart, build_diversity_chart,
 
 
 def render_charts(history_supplier: Callable[[], Sequence[GenerationSnapshot]]) -> Callable[[], None]:
-    """Вставить четыре PNG подряд; перерисовывать только при смене истории."""
+    """Построить четыре графика для истории расчёта."""
     containers = []
     displayed_key: list[tuple[int, int, int] | None] = [None]
     with ui.column().classes("w-full chart-list"):

@@ -1,4 +1,4 @@
-"""Два независимых жёстких ограничения «Лёгкого» Q05 VERIFY."""
+"""Проверки ограничений длины и времени пресета «Лёгкий»."""
 
 from dataclasses import replace
 from math import inf

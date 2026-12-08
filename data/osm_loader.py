@@ -26,7 +26,7 @@ _LOAD_LOCK = RLock()
 
 @dataclass(frozen=True, slots=True)
 class RoadData:
-    """Сырой граф и отношения ограничений для маршрутизации."""
+    """Данные дорожной сети и ограничения поворотов из OSM."""
 
     graph: nx.MultiDiGraph
     raw_relations: tuple[dict, ...]
@@ -119,7 +119,7 @@ def _fetch_graph(cache_dir: Path) -> nx.MultiDiGraph:
 
 
 def _fetch_relations() -> tuple[dict, ...]:
-    """Получить исходные отношения через OSM API небольшими плитками."""
+    """Загрузить из OSM отношения, задающие ограничения поворотов."""
 
     west, south, east, north = GAROUTE_BBOX
     middle_lon = (west + east) / 2
@@ -200,7 +200,7 @@ def _read_cache(request: dict, paths: tuple[Path, Path, Path]) -> RoadData | Non
 
 
 def _load_road_network(*, cache_dir: Path = DEFAULT_CACHE_DIR) -> RoadData:
-    """Выполнить загрузку при удерживаемой блокировке общего состояния OSMnx."""
+    """Загрузить дорожную сеть через OSMnx."""
 
     cache_dir = Path(cache_dir)
     request = _request_description()
@@ -235,7 +235,7 @@ def _load_road_network(*, cache_dir: Path = DEFAULT_CACHE_DIR) -> RoadData:
 
 
 def load_road_network(*, cache_dir: Path = DEFAULT_CACHE_DIR) -> RoadData:
-    """Загрузить drive-граф и отношения, не допуская конкурирующей записи кэша."""
+    """Загрузить автомобильный граф дорог."""
 
     with _LOAD_LOCK:
         return _load_road_network(cache_dir=cache_dir)

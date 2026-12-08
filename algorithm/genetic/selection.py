@@ -1,4 +1,4 @@
-"""Отбор родителей без изменения популяции."""
+"""Выбор родителей для следующего поколения."""
 
 from math import isfinite
 from random import Random
@@ -8,7 +8,7 @@ from algorithm.models import Individual
 
 
 def ranking_key(individual: Individual) -> tuple[bool, float]:
-    """Сначала допустимые маршруты, внутри группы — исходная стоимость J."""
+    """Ключ сортировки по пригодности и стоимости маршрута."""
 
     return not individual.eligible, individual.j
 
@@ -16,7 +16,7 @@ def ranking_key(individual: Individual) -> tuple[bool, float]:
 def tournament_select(
     population: Sequence[Individual], tournament_size: int, rng: Random,
 ) -> Individual:
-    """Выбрать минимум J; равенство разрешить порядком случайной выборки."""
+    """Выбрать лучшего участника случайного турнира."""
 
     if type(tournament_size) is not int or not 1 <= tournament_size <= len(population):
         raise ValueError("tournament size must be between 1 and population size")

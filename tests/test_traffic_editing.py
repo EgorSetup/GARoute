@@ -6,7 +6,7 @@ from algorithm.models import RoadEdge
 from data.road_graph import NormalizedRoadData
 from data.restrictions import apply_access_to_graph
 from data.traffic import CoveredInterval, SegmentCollection, VisualSegment
-from interface.controls import UIState, propose_traffic_edit, request_condition_change, reset_traffic
+from interface.controls import UIState, propose_traffic_edit, apply_condition_change, reset_traffic
 
 
 EDGE = (1, 2, 0)
@@ -33,7 +33,7 @@ def editable_state() -> UIState:
 
 def edit(state: UIState, delta: int) -> None:
     proposal = propose_traffic_edit(state, "s0", delta)
-    assert not request_condition_change(state, proposal).errors
+    assert not apply_condition_change(state, proposal).errors
 
 
 def test_level_bounds() -> None:
@@ -61,7 +61,6 @@ def test_traffic_edit_applies_immediately() -> None:
     state = editable_state()
     state.saved_runs.append(object())
     edit(state, 1)
-    assert state.pending_change is None
     assert state.segment_levels == {"s0": 2} and state.traffic_levels[EDGE] == 2
     assert len(state.saved_runs) == 1
     assert state.routing_graph[1][2][0]["car_access"] is True
@@ -71,10 +70,10 @@ def test_reset_is_immediate() -> None:
     state = editable_state()
     edit(state, 1)
     state.saved_runs.append(object())
-    result = request_condition_change(state, reset_traffic(state))
-    assert not result.errors and state.pending_change is None
+    result = apply_condition_change(state, reset_traffic(state))
+    assert not result.errors
     assert state.segment_levels == {} and state.traffic_levels[EDGE] == 1
-    assert len(state.saved_runs) == 1 and state.pending_change is None
+    assert len(state.saved_runs) == 1
 
 
 def test_edit_preserves_current_results() -> None:

@@ -1,4 +1,4 @@
-"""Наблюдаемые события сложности без подстановки отсутствующих фактов."""
+"""События дорожного графа и расчёт сложности маршрута."""
 
 from dataclasses import dataclass
 from math import fsum, isfinite
@@ -10,10 +10,10 @@ from pyproj import Geod
 from algorithm.genetic.validation import validate_route
 from algorithm.models import EdgeId, RoadEdge, Route, RouteContext
 from errors import parse_number
-from config import working_penalty_maxima
+from config import penalty_catalog, working_penalty_maxima
 
 
-PENALTY_IDS = ("P02", "P03", "P10", "P11", "P12", "P13")
+PENALTY_IDS = tuple(item.id for item in penalty_catalog())
 PRESENT, ABSENT, UNKNOWN, UNSUPPORTED = "PRESENT", "ABSENT", "UNKNOWN", "UNSUPPORTED"
 _GEOD = Geod(ellps="WGS84")
 _METRES = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*(?:m)?\s*$", re.IGNORECASE)
@@ -22,7 +22,7 @@ _INTEGER = re.compile(r"^\s*([1-9]\d*)\s*$")
 
 @dataclass(frozen=True, slots=True)
 class PenaltyPolicy:
-    """Рабочие пороги Q04 VERIFY и нормализованные рёбра области."""
+    """Пороги штрафов и дорожные данные для оценки сложности."""
 
     roads: Mapping[EdgeId, RoadEdge]
     turn_min_degrees: float = 30.0
@@ -34,7 +34,7 @@ class PenaltyPolicy:
 
 @dataclass(frozen=True, slots=True)
 class PenaltyEvent:
-    """Факт, отсутствие, неопределённость или отсутствие детектора."""
+    """Результат проверки одного события сложности."""
 
     category: str
     status: str
@@ -46,7 +46,7 @@ class PenaltyEvent:
 
 @dataclass(frozen=True, slots=True)
 class PenaltyEvents:
-    """Реестр наблюдений с отдельной неопределённостью."""
+    """События сложности и полнота их определения."""
 
     observations: tuple[PenaltyEvent, ...]
 
@@ -61,7 +61,7 @@ class PenaltyEvents:
 
 @dataclass(frozen=True, slots=True)
 class PenaltyLine:
-    """Одно слагаемое C с источниками и числом неопределённых наблюдений."""
+    """Одно слагаемое сложности с источниками данных."""
 
     category: str
     quantity: float
@@ -73,7 +73,7 @@ class PenaltyLine:
 
 @dataclass(frozen=True, slots=True)
 class PenaltyBreakdown:
-    """Наблюдаемая сложность и её доказательства; unknown не означает ноль."""
+    """Итог сложности и данные, на которых он основан."""
 
     lines: tuple[PenaltyLine, ...]
     total: float
@@ -84,7 +84,7 @@ class PenaltyBreakdown:
 
 
 def calculate_penalties(events: PenaltyEvents, coefficients: tuple[float, ...]) -> PenaltyBreakdown:
-    """Начислить сложность только за подтверждённые факты каталога."""
+    """Рассчитать сложность по обнаруженным событиям."""
 
     maxima = working_penalty_maxima()
     if len(coefficients) != len(PENALTY_IDS) or any(
@@ -112,7 +112,7 @@ def calculate_penalties(events: PenaltyEvents, coefficients: tuple[float, ...]) 
 
 
 def calculate_complexity(breakdown: PenaltyBreakdown) -> float:
-    """Вернуть C_observed после проверки сохранённой детализации."""
+    """Вернуть сложность маршрута по детализации штрафов."""
 
     if (tuple(line.category for line in breakdown.lines) != PENALTY_IDS
             or not isfinite(breakdown.total) or breakdown.total < 0
@@ -166,7 +166,7 @@ def _lanes(edge: RoadEdge) -> int | None:
 
 
 def _at_grade(node_attrs: Mapping[str, object], incoming: RoadEdge) -> bool:
-    """Явный узел пересечения не должен противоречить мосту/тоннелю дороги."""
+    """Проверить, что пересечение находится на уровне земли."""
 
     attrs = incoming.raw_attributes
     if attrs.get("bridge") not in (None, "no", False) or attrs.get("tunnel") not in (None, "no", False):
@@ -199,7 +199,7 @@ def _turn_category(incoming: RoadEdge, outgoing: RoadEdge,
 
 
 def extract_penalty_events(route: Route, context: RouteContext, policy: PenaltyPolicy) -> PenaltyEvents:
-    """Извлечь только подтверждённые факты; неполноту оставить отдельной."""
+    """Найти события сложности по данным дорожного графа."""
 
     report = validate_route(route, context)
     if not report.valid:

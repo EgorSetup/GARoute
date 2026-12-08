@@ -60,7 +60,7 @@ def test_fast_auto_defaults_are_ready() -> None:
     config = default_config()
     report = validate_config(config)
 
-    assert config.ga.random_weight_strength == 1.0  # Q06-C VERIFY
+    assert config.ga.random_weight_strength == 1.0
     assert config.ga.stagnation_window == 10
     assert config.fitness.preset == "fast"
     assert config.fitness.weights == (1, 0, 0)

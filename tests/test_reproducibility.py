@@ -1,6 +1,5 @@
-"""Внутренняя воспроизводимость ГА и генератора без пользовательского seed."""
+"""Проверки повторяемости начальной популяции и сохранения лучшей особи."""
 
-from dataclasses import replace
 from random import Random
 
 from algorithm.genetic.evolution import run_evolution
@@ -13,29 +12,7 @@ from test_evolution import production_input
 from test_run_state import prepared_state
 
 
-def test_same_seed_same_history(route_context: RouteContext) -> None:
-    run_input = production_input(route_context, crossover_probability=1,
-                                 mutation_probability=1, max_generations=3)
-    first = run_evolution(run_input)
-    second = run_evolution(run_input)
-    assert first.status == second.status == "completed"
-    assert first.history == second.history
-    assert first.scales == second.scales
-    assert first.best == second.best
-    assert first.stop_reason == second.stop_reason
-
-
-def test_internal_rng_seed_replay(route_context: RouteContext) -> None:
-    original = production_input(route_context, max_generations=2)
-    first = run_evolution(original)
-    replay = replace(original, rng_seed=7)
-    second = run_evolution(replay)
-    assert first.history == second.history
-    assert first.scales == second.scales
-    assert first.stop_reason == second.stop_reason
-
-
-def test_initial_population_internal_rng_and_ui_snapshot(route_context: RouteContext) -> None:
+def test_initial_population_rng_and_ui_snapshot(route_context: RouteContext) -> None:
     run_input = production_input(route_context, attempts_per_slot=100)
     seed = 11
     first = generate_initial_population(route_context, run_input.config.ga,

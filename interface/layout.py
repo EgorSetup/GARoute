@@ -6,9 +6,9 @@ from nicegui import background_tasks, ui
 from nicegui.elements.tabs import TabPanels, Tabs
 
 from interface.controls import (
-    UIState, PendingChange, build_fitness_controls, build_ga_controls,
+    UIState, ChangeProposal, build_fitness_controls, build_ga_controls,
     build_normalization_controls, build_penalty_controls,
-    propose_settings_reset, request_condition_change,
+    propose_settings_reset, apply_condition_change,
 )
 from interface.map_view import MapHandle, create_map, set_map_mode
 from interface.results import build_results_panel
@@ -20,7 +20,7 @@ from algorithm.genetic.initialization import PopulationResult
 
 @dataclass(slots=True)
 class ViewHandles:
-    """Ссылки на части страницы для следующих интерфейсных задач."""
+    """Ссылки на карту и вкладки страницы."""
 
     map_view: MapHandle
     tabs: Tabs
@@ -96,7 +96,7 @@ STYLE = """
 
 
 def run_indicator_text(state: UIState) -> str:
-    """Показывать состояние только при работе или отказе."""
+    """Вернуть надпись загрузки, ошибки или пустого состояния."""
 
     if state.graph_loading or state.initial_population_running or state.active_run_id is not None:
         return "Загрузка…"
@@ -206,8 +206,8 @@ def _build_right_panel(state: UIState) -> tuple[Tabs, TabPanels, object]:
                     and state.initial_population is None and state.create_p0 is not None):
                 background_tasks.create(state.create_p0(), name="regenerate P0 after settings change")
 
-        def submit(pending: PendingChange, restore, committed) -> None:
-            result = request_condition_change(state, pending)
+        def submit(proposal: ChangeProposal, restore, committed) -> None:
+            result = apply_condition_change(state, proposal)
             if result.errors:
                 restore()
             else:
@@ -239,7 +239,7 @@ def _build_right_panel(state: UIState) -> tuple[Tabs, TabPanels, object]:
 
 
 def build_layout(state: UIState) -> ViewHandles:
-    """Собрать одну страницу с картой и панелями, сохраняя карту при смене вкладки."""
+    """Собрать страницу приложения с картой и панелями."""
 
     ui.add_head_html(STYLE)
     tabs_holder = {}

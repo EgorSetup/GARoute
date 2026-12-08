@@ -12,7 +12,7 @@ RUN_STORE = RunStore()
 
 @ui.page("/")
 def index() -> None:
-    """Создать отдельное состояние для открытой страницы."""
+    """Создать состояние для новой страницы приложения."""
 
     build_layout(UIState(saved_runs=list(RUN_STORE.runs), run_store=RUN_STORE))
 

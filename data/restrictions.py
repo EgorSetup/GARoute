@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, slots=True)
 class TurnRules:
-    """Запрещённые переходы между направленными рёбрами."""
+    """Пары направленных рёбер с запрещённым поворотом."""
 
     forbidden: frozenset[tuple[EdgeId, EdgeId]] = frozenset()
 
@@ -25,7 +25,7 @@ _SIMPLE_ONLY = frozenset({"only_left_turn", "only_right_turn", "only_u_turn", "o
 
 
 def is_turn_allowed(in_edge: EdgeId, out_edge: EdgeId, rules: TurnRules) -> bool:
-    """Проверить именно заданную пару полных EdgeId."""
+    """Проверить, разрешён ли переход между двумя рёбрами."""
 
     return (in_edge, out_edge) not in rules.forbidden
 
@@ -33,7 +33,7 @@ def is_turn_allowed(in_edge: EdgeId, out_edge: EdgeId, rules: TurnRules) -> bool
 def build_forbidden_turns(
     relations: tuple[dict, ...], road_data: NormalizedRoadData,
 ) -> TurnRules:
-    """Перенести только однозначные no/only via-node на точные пары EdgeId."""
+    """Построить запреты поворотов из отношений OSM."""
 
     forbidden: set[tuple[EdgeId, EdgeId]] = set()
     for relation in relations:
@@ -91,7 +91,7 @@ def is_edge_accessible(
     road_data: NormalizedRoadData,
     traffic: Mapping[EdgeId, int] | None = None,
 ) -> bool:
-    """Разрешить ребро только при подтверждённом автомобильном проезде."""
+    """Проверить, разрешён ли проезд автомобиля по ребру."""
 
     if edge_id not in road_data.edges or not road_data.graph.has_edge(*edge_id):
         return False
@@ -131,7 +131,7 @@ def apply_access_to_graph(
     road_data: NormalizedRoadData,
     traffic: Mapping[EdgeId, int] | None = None,
 ) -> nx.MultiDiGraph:
-    """Пометить копию графа доступными для автомобиля рёбрами."""
+    """Пометить автомобильную доступность рёбер копии графа."""
 
     graph = road_data.graph.copy()
     for edge_id in road_data.edges:

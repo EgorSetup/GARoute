@@ -10,7 +10,7 @@ from errors import recover
 
 @dataclass(frozen=True, slots=True)
 class NormalizationScales:
-    """Tref в секундах, Lref в метрах, Cref в баллах."""
+    """Эталоны времени, длины и сложности для нормализации."""
 
     time_s: float
     length_m: float
@@ -24,7 +24,7 @@ def _finite_number(value: object) -> bool:
 
 
 def validate_manual_scales(scales: NormalizationScales) -> ValidationReport:
-    """Отвергнуть нули, NaN, бесконечность и неподходящие типы."""
+    """Проверить введённые эталоны нормализации."""
 
     errors = tuple(
         f"{name}: требуется положительное конечное число"
@@ -39,7 +39,7 @@ def validate_manual_scales(scales: NormalizationScales) -> ValidationReport:
 
 
 def compute_scales(metrics: Sequence[RouteMetrics]) -> NormalizationScales:
-    """Вычислить средние по полной P0 без скрытой замены нулевых T/L."""
+    """Вычислить эталоны по всей начальной популяции."""
 
     if not metrics:
         raise ValueError("empty P0 metrics")

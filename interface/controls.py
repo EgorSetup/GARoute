@@ -23,7 +23,7 @@ from errors import parse_number, recover, russian_error
 
 @dataclass(slots=True)
 class UIState:
-    """Хранить настройки и готовность графа отдельно от элементов NiceGUI."""
+    """Состояние страницы и связанные с ней действия обновления."""
 
     config: AppConfig = field(default_factory=default_config)
     graph_loaded: bool = False
@@ -89,13 +89,11 @@ class UIState:
     refresh_runs: Callable[[], None] | None = None
     refresh_run_overlays: Callable[[], None] | None = None
     highlighted_route_ids: set[str] = field(default_factory=set)
-    pending_change: "PendingChange | None" = None
-    pending_base_config: AppConfig | None = None
 
 
 @dataclass(frozen=True, slots=True)
-class PendingChange:
-    """Предложение изменения до подтверждения общих условий расчёта."""
+class ChangeProposal:
+    """Новое значение настройки, проверенная конфигурация и ошибки."""
 
     key: str
     value: object
@@ -103,12 +101,12 @@ class PendingChange:
     errors: tuple[str, ...] = ()
 
 
-SubmitChange = Callable[[PendingChange, Callable[[], None], Callable[[], None]], None]
+ApplyChange = Callable[[ChangeProposal, Callable[[], None], Callable[[], None]], None]
 
 
 def _setting_pair(label: str, value: float | int | None, minimum: float,
                   maximum: float | None, step: float, on_commit: Callable[[object], None]) -> Number:
-    """Связать ползунок и ручной ввод; применять значение при отпускании ползунка."""
+    """Связать ползунок с числовым полем настройки."""
 
     upper = maximum if maximum is not None else max(minimum + 10 * step, (value or minimum) * 2)
     syncing = False
@@ -162,7 +160,7 @@ PERCENT_FIELDS = {
 
 
 def _numeric_input(value: object) -> float | None:
-    """Прочитать число из виджета без принятия NaN и бесконечности."""
+    """Преобразовать введённое значение в конечное число."""
 
     number = parse_number(value)
     if number is None:
@@ -170,33 +168,33 @@ def _numeric_input(value: object) -> float | None:
     return number if isfinite(number) else None
 
 
-def propose_setting_change(state: UIState, key: str, value: object) -> PendingChange:
-    """Проверить изменение, не затрагивая действующие настройки."""
+def propose_setting_change(state: UIState, key: str, value: object) -> ChangeProposal:
+    """Проверить новое значение настройки."""
 
     if key == "stagnation_enabled":
         if type(value) is not bool:
-            return PendingChange(key, value, None, ("stagnation_enabled: нужно да/нет",))
+            return ChangeProposal(key, value, None, ("stagnation_enabled: нужно да/нет",))
         parsed = value
     elif key == "mutation_method":
         parsed = value
     elif key in INTEGER_FIELDS | FLOAT_FIELDS | PERCENT_FIELDS.keys():
         number = _numeric_input(value)
         if number is None:
-            return PendingChange(key, value, None, (f"{key}: введите конечное число",))
+            return ChangeProposal(key, value, None, (f"{key}: введите конечное число",))
         if key in INTEGER_FIELDS:
             if not number.is_integer():
-                return PendingChange(key, value, None, (f"{key}: нужно целое число",))
+                return ChangeProposal(key, value, None, (f"{key}: нужно целое число",))
             parsed = int(number)
         elif key in PERCENT_FIELDS:
             parsed = number / 100.0
         else:
             parsed = number
     else:
-        return PendingChange(key, value, None, (f"{key}: неизвестная настройка",))
+        return ChangeProposal(key, value, None, (f"{key}: неизвестная настройка",))
 
     field_name = PERCENT_FIELDS.get(key, key)
     if key == "population_size" and not 2 <= parsed <= 12:
-        return PendingChange(key, parsed, None, ("Размер популяции должен быть 2–12",))
+        return ChangeProposal(key, parsed, None, ("Размер популяции должен быть 2–12",))
     updates = {field_name: parsed}
     if key == "population_size":
         updates["elite_count"] = min(state.config.ga.elite_count, parsed - 1)
@@ -204,19 +202,19 @@ def propose_setting_change(state: UIState, key: str, value: object) -> PendingCh
     candidate_ga = replace(state.config.ga, **updates)
     candidate = replace(state.config, ga=candidate_ga)
     errors = validate_config(candidate).errors
-    return PendingChange(key, parsed, candidate if not errors else None, errors)
+    return ChangeProposal(key, parsed, candidate if not errors else None, errors)
 
 
-def apply_setting_change(state: UIState, pending: PendingChange) -> bool:
-    """Применить проверенное предложение, если оно ещё допустимо."""
+def apply_setting_change(state: UIState, proposal: ChangeProposal) -> bool:
+    """Сохранить проверенное изменение в состоянии страницы."""
 
-    if pending.candidate is None or pending.errors:
+    if proposal.candidate is None or proposal.errors:
         return False
-    if pending.key in ("endpoint_a", "endpoint_b"):
-        setattr(state, pending.key, pending.value)
+    if proposal.key in ("endpoint_a", "endpoint_b"):
+        setattr(state, proposal.key, proposal.value)
         return True
-    if pending.key in ("traffic_edit", "traffic_reset"):
-        segment_levels, edge_levels = pending.value
+    if proposal.key in ("traffic_edit", "traffic_reset"):
+        segment_levels, edge_levels = proposal.value
         if state.normalized_roads is None:
             return False
         graph = apply_access_to_graph(state.normalized_roads, edge_levels)
@@ -226,128 +224,34 @@ def apply_setting_change(state: UIState, pending: PendingChange) -> bool:
         if state.refresh_traffic is not None:
             state.refresh_traffic()
         return True
-    state.config = pending.candidate
-    if pending.key == "weights" and state.config.fitness.preset == "custom":
+    state.config = proposal.candidate
+    if proposal.key == "weights" and state.config.fitness.preset == "custom":
         state.custom_weights = state.config.fitness.weights
-    elif pending.key == "settings_reset":
+    elif proposal.key == "settings_reset":
         state.custom_weights = None
-    if state.refresh_run is not None:
-        state.refresh_run()
     return True
 
 
-def request_condition_change(state: UIState, change: PendingChange) -> PendingChange:
-    """Применить правку сразу и обновить зависимый текущий расчёт."""
+def apply_condition_change(state: UIState, change: ChangeProposal) -> ChangeProposal:
+    """Применить изменение и обновить зависимые данные расчёта."""
 
     if change.errors or change.candidate is None:
         return change
     if state.active_run_id is not None:
-        return PendingChange(change.key, change.value, None, ("Расчёт уже выполняется",))
+        return ChangeProposal(change.key, change.value, None, ("Расчёт уже выполняется",))
     if state.initial_population_running:
-        return PendingChange(change.key, change.value, None, ("Формирование P0 ещё выполняется",))
-    if state.pending_change is not None:
-        return PendingChange(change.key, change.value, None, ("Есть незавершённое изменение",))
-    if change.key == "preset" or (change.key not in (
-            "traffic_edit", "traffic_reset", "endpoint_a", "endpoint_b")
-                                   and change.candidate == state.config):
+        return ChangeProposal(change.key, change.value, None, ("Формирование P0 ещё выполняется",))
+    if change.key == "preset" or (
+        change.key not in ("traffic_edit", "traffic_reset", "endpoint_a", "endpoint_b")
+        and change.candidate == state.config
+    ):
         apply_setting_change(state, change)
-    else:
-        state.pending_change = change
-        state.pending_base_config = state.config
-        confirm_change(state)
-    return change
-
-
-def propose_traffic_edit(state: UIState, segment_id: str, delta: int) -> PendingChange:
-    """Предложить один шаг уровня, вычислив все связанные рёбра до применения."""
-
-    coverage = state.traffic_segments
-    if coverage is None or state.routing_graph is None:
-        return PendingChange("traffic_edit", None, None, ("Дорожные сегменты не готовы",))
-    if type(delta) is not int or delta not in (-1, 1):
-        return PendingChange("traffic_edit", None, None, ("Шаг уровня должен быть +1 или −1",))
-    if segment_id not in {item.segment_id for item in coverage.segments}:
-        return PendingChange("traffic_edit", None, None, ("Неизвестный сегмент",))
-    current = state.segment_levels.get(segment_id, 1)
-    updated = max(1, min(11, current + delta))
-    if updated == current:
-        return PendingChange("traffic_edit", None, None, (f"Уровень уже {current}",))
-    proposed = dict(state.segment_levels)
-    if updated == 1:
-        proposed.pop(segment_id, None)
-    else:
-        proposed[segment_id] = updated
-    levels = recover(lambda: assign_edge_levels(coverage, proposed), (ValueError,),
-                     lambda error: PendingChange(
-                         "traffic_edit", None, None, (russian_error("traffic_data_failed"),),
-                     ))
-    if isinstance(levels, PendingChange):
-        return levels
-    return PendingChange("traffic_edit", (proposed, levels), state.config)
-
-
-def reset_traffic(state: UIState) -> PendingChange:
-    """Вернуть детерминированные исходные уровни сегментов."""
-
-    if state.traffic_segments is None:
-        return PendingChange("traffic_reset", None, None, ("Дорожные сегменты не готовы",))
-    levels = recover(
-        lambda: assign_edge_levels(state.traffic_segments, state.base_segment_levels),
-        (ValueError,),
-        lambda error: PendingChange(
-            "traffic_reset", None, None, (russian_error("traffic_data_failed"),),
-        ),
-    )
-    if isinstance(levels, PendingChange):
-        return levels
-    return PendingChange("traffic_reset", (dict(state.base_segment_levels), levels), state.config)
-
-
-def select_endpoint(state: UIState, endpoint: str, node: object) -> PendingChange:
-    """Предложить A/B после проверки узла и достижимости с запретами поворотов."""
-
-    if state.active_run_id is not None:
-        return PendingChange("endpoint", node, None, ("Расчёт уже выполняется",))
-    if endpoint not in ("A", "B"):
-        return PendingChange("endpoint", node, None, ("Неизвестная точка маршрута",))
-    graph = state.routing_graph
-    if graph is None or node not in graph:
-        return PendingChange(f"endpoint_{endpoint.lower()}", node, None, ("Дорожный граф не готов",))
-    start = node if endpoint == "A" else state.endpoint_a
-    end = node if endpoint == "B" else state.endpoint_b
-    if start is not None and end is not None:
-        if start == end:
-            return PendingChange(f"endpoint_{endpoint.lower()}", node, None, ("A и B должны быть разными вершинами",))
-        accessible = nx.subgraph_view(
-            graph, filter_edge=lambda u, v, key: graph[u][v][key].get("car_access") is True,
-        )
-        if not nx.has_path(accessible, start, end):
-            return PendingChange(f"endpoint_{endpoint.lower()}", node, None, ("Между A и B нет направленного проезда",))
-        context = RouteContext(graph, start, end, state.turn_rules)
-        if not check_reachability(start, end, context).reachable:
-            return PendingChange(f"endpoint_{endpoint.lower()}", node, None, ("Проезд между A и B запрещён правилами поворотов",))
-    return PendingChange(f"endpoint_{endpoint.lower()}", node, state.config)
-
-
-def cancel_change(state: UIState) -> None:
-    """Отменить предложение, не трогая действующие условия и историю."""
-
-    state.pending_change = None
-    state.pending_base_config = None
-
-
-def confirm_change(state: UIState) -> UIState:
-    """Применить новые условия, сохранив результаты прежних запусков."""
-
-    if state.active_run_id is not None:
-        return state
-    change = state.pending_change
-    if change is None or state.pending_base_config != state.config:
-        cancel_change(state)
-        return state
+        if state.refresh_run is not None:
+            state.refresh_run()
+        return change
     if not apply_setting_change(state, change):
-        cancel_change(state)
-        return state
+        return ChangeProposal(change.key, change.value, None, ("Не удалось применить изменение",))
+
     state.displayed_run_id = None
     state.active_run_input = None
     state.active_condition_key = None
@@ -358,8 +262,6 @@ def confirm_change(state: UIState) -> UIState:
     state.highlighted_route_ids.clear()
     if state.show_generation_frame is not None:
         state.show_generation_frame(None)
-    if state.refresh_run_overlays is not None:
-        state.refresh_run_overlays()
     state.initial_population = None
     if change.key in (
         "population_size", "initial_length_factor", "min_waypoints", "max_waypoints",
@@ -375,53 +277,124 @@ def confirm_change(state: UIState) -> UIState:
     state.easy_reference_error = None
     if state.clear_population_layers is not None:
         state.clear_population_layers()
-    if state.clear_population_layers is None and state.refresh_normalization is not None:
-        state.refresh_normalization()
-    if state.clear_population_layers is None and state.refresh_easy is not None:
-        state.refresh_easy()
+    else:
+        if state.refresh_normalization is not None:
+            state.refresh_normalization()
+        if state.refresh_easy is not None:
+            state.refresh_easy()
     if state.refresh_run is not None:
         state.refresh_run()
     if state.refresh_runs is not None:
         state.refresh_runs()
     if state.refresh_run_overlays is not None:
         state.refresh_run_overlays()
-    cancel_change(state)
-    return state
+    return change
+
+
+def propose_traffic_edit(state: UIState, segment_id: str, delta: int) -> ChangeProposal:
+    """Подготовить изменение уровня выбранного сегмента пробок."""
+
+    coverage = state.traffic_segments
+    if coverage is None or state.routing_graph is None:
+        return ChangeProposal("traffic_edit", None, None, ("Дорожные сегменты не готовы",))
+    if type(delta) is not int or delta not in (-1, 1):
+        return ChangeProposal("traffic_edit", None, None, ("Шаг уровня должен быть +1 или −1",))
+    if segment_id not in {item.segment_id for item in coverage.segments}:
+        return ChangeProposal("traffic_edit", None, None, ("Неизвестный сегмент",))
+    current = state.segment_levels.get(segment_id, 1)
+    updated = max(1, min(11, current + delta))
+    if updated == current:
+        return ChangeProposal("traffic_edit", None, None, (f"Уровень уже {current}",))
+    proposed = dict(state.segment_levels)
+    if updated == 1:
+        proposed.pop(segment_id, None)
+    else:
+        proposed[segment_id] = updated
+    levels = recover(lambda: assign_edge_levels(coverage, proposed), (ValueError,),
+                     lambda error: ChangeProposal(
+                         "traffic_edit", None, None, (russian_error("traffic_data_failed"),),
+                     ))
+    if isinstance(levels, ChangeProposal):
+        return levels
+    return ChangeProposal("traffic_edit", (proposed, levels), state.config)
+
+
+def reset_traffic(state: UIState) -> ChangeProposal:
+    """Подготовить сброс уровней пробок к исходным."""
+
+    if state.traffic_segments is None:
+        return ChangeProposal("traffic_reset", None, None, ("Дорожные сегменты не готовы",))
+    levels = recover(
+        lambda: assign_edge_levels(state.traffic_segments, state.base_segment_levels),
+        (ValueError,),
+        lambda error: ChangeProposal(
+            "traffic_reset", None, None, (russian_error("traffic_data_failed"),),
+        ),
+    )
+    if isinstance(levels, ChangeProposal):
+        return levels
+    return ChangeProposal("traffic_reset", (dict(state.base_segment_levels), levels), state.config)
+
+
+def select_endpoint(state: UIState, endpoint: str, node: object) -> ChangeProposal:
+    """Проверить выбранную точку A или B и подготовить изменение."""
+
+    if state.active_run_id is not None:
+        return ChangeProposal("endpoint", node, None, ("Расчёт уже выполняется",))
+    if endpoint not in ("A", "B"):
+        return ChangeProposal("endpoint", node, None, ("Неизвестная точка маршрута",))
+    graph = state.routing_graph
+    if graph is None or node not in graph:
+        return ChangeProposal(f"endpoint_{endpoint.lower()}", node, None, ("Дорожный граф не готов",))
+    start = node if endpoint == "A" else state.endpoint_a
+    end = node if endpoint == "B" else state.endpoint_b
+    if start is not None and end is not None:
+        if start == end:
+            return ChangeProposal(f"endpoint_{endpoint.lower()}", node, None, ("A и B должны быть разными вершинами",))
+        accessible = nx.subgraph_view(
+            graph, filter_edge=lambda u, v, key: graph[u][v][key].get("car_access") is True,
+        )
+        if not nx.has_path(accessible, start, end):
+            return ChangeProposal(f"endpoint_{endpoint.lower()}", node, None, ("Между A и B нет направленного проезда",))
+        context = RouteContext(graph, start, end, state.turn_rules)
+        if not check_reachability(start, end, context).reachable:
+            return ChangeProposal(f"endpoint_{endpoint.lower()}", node, None, ("Проезд между A и B запрещён правилами поворотов",))
+    return ChangeProposal(f"endpoint_{endpoint.lower()}", node, state.config)
 
 
 def validate_scales(values: tuple[object, object, object]) -> ValidationReport:
-    """Проверить три ручных эталона без автоподстановки чисел."""
+    """Проверить три эталона нормализации."""
 
     if len(values) != 3:
         return ValidationReport(errors=("Нужны три эталона",))
     return validate_manual_scales(NormalizationScales(*values))
 
 
-def propose_fitness_change(state: UIState, key: str, value: object) -> PendingChange:
-    """Подготовить изменение Fitness, сохранив неизвестные параметры пустыми."""
+def propose_fitness_change(state: UIState, key: str, value: object) -> ChangeProposal:
+    """Проверить новое значение параметра Fitness."""
 
     fitness = state.config.fitness
     if key == "preset":
         if value not in ("fast", "short", "easy", "custom"):
-            return PendingChange(key, value, None, ("Неизвестный пресет",))
+            return ChangeProposal(key, value, None, ("Неизвестный пресет",))
         weights = PRESET_WEIGHTS.get(
             value, (state.custom_weights or fitness.weights) if value == "custom" else None,
         )
         updated = replace(fitness, preset=value, weights=weights)
     elif key == "weights":
         if fitness.preset not in (*PRESET_WEIGHTS, "custom"):
-            return PendingChange(key, value, None, ("Сначала выберите пресет",))
+            return ChangeProposal(key, value, None, ("Сначала выберите пресет",))
         if not isinstance(value, (tuple, list)) or len(value) != 3:
-            return PendingChange(key, value, None, ("Нужны три веса",))
+            return ChangeProposal(key, value, None, ("Нужны три веса",))
         numbers = tuple(_numeric_input(v) for v in value)
         if any(v is None or v < 0 for v in numbers):
-            return PendingChange(key, value, None, ("Веса должны быть конечными и неотрицательными",))
+            return ChangeProposal(key, value, None, ("Веса должны быть конечными и неотрицательными",))
         if abs(sum(numbers) - 100) > 1e-7:
-            return PendingChange(key, value, None, ("Сумма весов должна быть 100%",))
+            return ChangeProposal(key, value, None, ("Сумма весов должна быть 100%",))
         updated = replace(fitness, preset="custom", weights=tuple(v / 100 for v in numbers))
     elif key == "normalization_mode":
         if value not in ("auto", "manual"):
-            return PendingChange(key, value, None, ("Неизвестный режим нормализации",))
+            return ChangeProposal(key, value, None, ("Неизвестный режим нормализации",))
         updated = fitness if value == fitness.normalization_mode else replace(
             fitness, normalization_mode=value,
             time_reference_s=None, length_reference_m=None,
@@ -429,27 +402,27 @@ def propose_fitness_change(state: UIState, key: str, value: object) -> PendingCh
         )
     elif key in ("time_reference_s", "length_reference_m", "complexity_reference"):
         if fitness.normalization_mode != "manual":
-            return PendingChange(key, value, None, ("Эталоны вручную задаются только в ручном режиме",))
+            return ChangeProposal(key, value, None, ("Эталоны вручную задаются только в ручном режиме",))
         number = None if value in (None, "") else _numeric_input(value)
         if value not in (None, "") and (number is None or number <= 0):
-            return PendingChange(key, value, None, ("Эталон должен быть положительным конечным числом",))
+            return ChangeProposal(key, value, None, ("Эталон должен быть положительным конечным числом",))
         updated = replace(fitness, **{key: number})
     elif key in ("easy_length_delta", "easy_time_delta"):
         number = _numeric_input(value)
         if number is None or not 0 <= number <= EASY_DELTA_MAX * 100:
-            return PendingChange(key, value, None, ("Превышение должно быть в диапазоне 0–200%",))
+            return ChangeProposal(key, value, None, ("Превышение должно быть в диапазоне 0–200%",))
         updated = replace(fitness, **{key: number / 100})
     else:
-        return PendingChange(key, value, None, ("Неизвестная настройка Fitness",))
+        return ChangeProposal(key, value, None, ("Неизвестная настройка Fitness",))
 
     candidate = replace(state.config, fitness=updated)
     errors = validate_config(candidate).errors
-    return PendingChange(key, value, candidate if not errors else None, errors)
+    return ChangeProposal(key, value, candidate if not errors else None, errors)
 
 
 def rebalance_weight_percent(weights: tuple[float, float, float], index: int,
                              value: float) -> tuple[float, float, float]:
-    """Изменить один вес, сохранив сумму 100% и пропорцию двух остальных."""
+    """Изменить один вес, сохранив сумму в 100%."""
 
     if index not in (0, 1, 2) or not isfinite(value) or not 0 <= value <= 100:
         raise ValueError("Недопустимый вес")
@@ -465,30 +438,30 @@ def rebalance_weight_percent(weights: tuple[float, float, float], index: int,
     return tuple(result)
 
 
-def propose_settings_reset(state: UIState) -> PendingChange:
-    """Вернуть все параметры панели настроек к стартовым значениям."""
+def propose_settings_reset(state: UIState) -> ChangeProposal:
+    """Подготовить сброс настроек к значениям по умолчанию."""
 
     defaults = default_config()
-    return PendingChange("settings_reset", None, defaults)
+    return ChangeProposal("settings_reset", None, defaults)
 
 
-def propose_penalty_change(state: UIState, index: int, value: object) -> PendingChange:
-    """Проверить коэффициент, оставив подтверждение общих условий общему механизму."""
+def propose_penalty_change(state: UIState, index: int, value: object) -> ChangeProposal:
+    """Проверить новое значение штрафа сложности."""
 
     if type(index) is not int or not 0 <= index < len(penalty_catalog()):
-        return PendingChange("penalties", value, None, ("Неизвестный штраф",))
+        return ChangeProposal("penalties", value, None, ("Неизвестный штраф",))
     number = _numeric_input(value)
     if number is None:
-        return PendingChange("penalties", value, None, ("Введите конечное число",))
+        return ChangeProposal("penalties", value, None, ("Введите конечное число",))
     values = list(state.config.fitness.penalties or working_penalty_defaults())
     values[index] = number
     candidate = replace(state.config, fitness=replace(state.config.fitness, penalties=tuple(values)))
     errors = validate_config(candidate).errors
-    return PendingChange("penalties", number, candidate if not errors else None, errors)
+    return ChangeProposal("penalties", number, candidate if not errors else None, errors)
 
 
-def build_penalty_controls(state: UIState, submit: SubmitChange) -> None:
-    """Показать рабочие коэффициенты, ограничения и подтверждаемое изменение."""
+def build_penalty_controls(state: UIState, submit: ApplyChange) -> None:
+    """Показать настройки активных штрафов сложности."""
 
     with ui.expansion("Штрафы сложности", value=False).classes("w-full"):
         values = state.config.fitness.penalties
@@ -496,11 +469,11 @@ def build_penalty_controls(state: UIState, submit: SubmitChange) -> None:
         widgets: dict[int, Number] = {}
 
         def change(index: int, value: object) -> None:
-            pending = propose_penalty_change(state, index, value)
-            error_label.set_text("; ".join(pending.errors))
-            if not pending.errors:
+            proposal = propose_penalty_change(state, index, value)
+            error_label.set_text("; ".join(proposal.errors))
+            if not proposal.errors:
                 old = state.config.fitness.penalties[index]
-                submit(pending, lambda: widgets[index].set_value(old), lambda: None)
+                submit(proposal, lambda: widgets[index].set_value(old), lambda: None)
         for index, item in enumerate(penalty_catalog()):
             value = values[index] if values is not None and index < len(values) else None
             widgets[index] = _setting_pair(
@@ -509,8 +482,8 @@ def build_penalty_controls(state: UIState, submit: SubmitChange) -> None:
             )
 
 
-def build_fitness_controls(state: UIState, submit: SubmitChange) -> None:
-    """Показать пресеты и веса без выдуманных значений для открытых решений."""
+def build_fitness_controls(state: UIState, submit: ApplyChange) -> None:
+    """Показать пресеты и веса Fitness."""
 
     with ui.expansion("Параметры Fitness-функции", value=False).classes("w-full"):
         error_label = ui.label("").classes("setting-error")
@@ -539,10 +512,10 @@ def build_fitness_controls(state: UIState, submit: SubmitChange) -> None:
                         if any(v is None for v in draft):
                             error_label.set_text("Заполните все три веса; сумма должна быть 100%")
                             return
-                        pending = propose_fitness_change(state, "weights", tuple(draft))
-                        error_label.set_text("; ".join(pending.errors))
-                        if not pending.errors:
-                            submit(pending, render_weights, sync_preset_and_weights)
+                        proposal = propose_fitness_change(state, "weights", tuple(draft))
+                        error_label.set_text("; ".join(proposal.errors))
+                        if not proposal.errors:
+                            submit(proposal, render_weights, sync_preset_and_weights)
 
                     for index, name in enumerate(("Время T", "Длина L", "Сложность C")):
                         _setting_pair(name + ", %", draft[index], 0, 100, 0.1,
@@ -559,11 +532,11 @@ def build_fitness_controls(state: UIState, submit: SubmitChange) -> None:
                 render_weights()
                 render_easy()
                 return
-            pending = propose_fitness_change(state, "preset", value)
-            error_label.set_text("; ".join(pending.errors))
-            if not pending.errors:
+            proposal = propose_fitness_change(state, "preset", value)
+            error_label.set_text("; ".join(proposal.errors))
+            if not proposal.errors:
                 old = state.config.fitness.preset
-                submit(pending, lambda: restore_preset(old), lambda: (render_weights(), render_easy()))
+                submit(proposal, lambda: restore_preset(old), lambda: (render_weights(), render_easy()))
 
         def restore_preset(old: str | None) -> None:
             preset_select.set_value(old)
@@ -595,10 +568,10 @@ def build_fitness_controls(state: UIState, submit: SubmitChange) -> None:
                           ("easy_time_delta", "Превышение времени δT, %"))
                 for key, label in fields:
                     def change(value: object, field: str = key) -> None:
-                        pending = propose_fitness_change(state, field, value)
-                        error_label.set_text("; ".join(pending.errors))
-                        if not pending.errors:
-                            submit(pending, render_easy, render_easy)
+                        proposal = propose_fitness_change(state, field, value)
+                        error_label.set_text("; ".join(proposal.errors))
+                        if not proposal.errors:
+                            submit(proposal, render_easy, render_easy)
                     _setting_pair(label, getattr(state.config.fitness, key) * 100,
                                   0, 200, 10, lambda value, field=key: change(value, field))
 
@@ -606,8 +579,8 @@ def build_fitness_controls(state: UIState, submit: SubmitChange) -> None:
         render_easy()
 
 
-def build_normalization_controls(state: UIState, submit: SubmitChange) -> None:
-    """Показать выбор режима и ручные эталоны с единицами."""
+def build_normalization_controls(state: UIState, submit: ApplyChange) -> None:
+    """Показать режим нормализации и эталоны."""
 
     with ui.expansion("Параметры нормализации", value=False).classes("w-full"):
         error_label = ui.label("").classes("setting-error")
@@ -636,12 +609,12 @@ def build_normalization_controls(state: UIState, submit: SubmitChange) -> None:
                 elif fitness.normalization_mode == "manual":
 
                     def change_reference(key: str, value: object) -> None:
-                        pending = propose_fitness_change(state, key, value)
-                        error_label.set_text("; ".join(pending.errors))
-                        if not pending.errors:
+                        proposal = propose_fitness_change(state, key, value)
+                        error_label.set_text("; ".join(proposal.errors))
+                        if not proposal.errors:
                             old = getattr(state.config.fitness, key)
                             submit(
-                                pending,
+                                proposal,
                                 lambda field=key, previous=old: reference_widgets[field].set_value(previous),
                                 lambda: None,
                             )
@@ -658,11 +631,11 @@ def build_normalization_controls(state: UIState, submit: SubmitChange) -> None:
                 error_label.set_text("")
                 render_references()
                 return
-            pending = propose_fitness_change(state, "normalization_mode", value)
-            error_label.set_text("; ".join(pending.errors))
-            if not pending.errors:
+            proposal = propose_fitness_change(state, "normalization_mode", value)
+            error_label.set_text("; ".join(proposal.errors))
+            if not proposal.errors:
                 old = state.config.fitness.normalization_mode
-                submit(pending, lambda: restore_mode(old), render_references)
+                submit(proposal, lambda: restore_mode(old), render_references)
 
         def restore_mode(old: str | None) -> None:
             mode_select.set_value(old)
@@ -679,16 +652,16 @@ def build_normalization_controls(state: UIState, submit: SubmitChange) -> None:
         render_references()
 
 
-def build_ga_controls(state: UIState, submit: SubmitChange) -> None:
-    """Построить поля ГА; виджеты лишь предлагают изменения состояния."""
+def build_ga_controls(state: UIState, submit: ApplyChange) -> None:
+    """Показать настройки генетического алгоритма."""
 
     widgets: dict[str, Number] = {}
     error_label = ui.label("").classes("setting-error")
 
     def change(key: str, value: object) -> None:
-        pending = propose_setting_change(state, key, value)
-        error_label.set_text("; ".join(pending.errors))
-        if not pending.errors:
+        proposal = propose_setting_change(state, key, value)
+        error_label.set_text("; ".join(proposal.errors))
+        if not proposal.errors:
             field_name = PERCENT_FIELDS.get(key, key)
             old = getattr(state.config.ga, field_name)
             if key in PERCENT_FIELDS:
@@ -699,7 +672,7 @@ def build_ga_controls(state: UIState, submit: SubmitChange) -> None:
                 restore = lambda previous=old: stagnation_switch.set_value(previous)
             else:
                 restore = lambda field=key, previous=old: widgets[field].set_value(previous)
-            submit(pending, restore, lambda: None)
+            submit(proposal, restore, lambda: None)
 
     def add_number(
         key: str, label: str, value: float | int | None, *,

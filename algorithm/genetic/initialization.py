@@ -1,4 +1,4 @@
-"""Одна попытка построения особи через случайные промежуточные вершины."""
+"""Формирование начальной популяции маршрутов."""
 
 from dataclasses import dataclass
 from collections import Counter
@@ -16,7 +16,7 @@ WeightStrategy = Callable[[EdgeId, Mapping[str, object], Random], float]
 
 
 def production_weight_strategy(strength: float) -> WeightStrategy:
-    """Q06-C VERIFY: положительный множитель 2^U(-s,s) от длины ребра."""
+    """Задать случайные веса для поиска разнообразных путей."""
 
     if type(strength) not in (int, float) or not isfinite(strength) or strength <= 0:
         raise ValueError("random weight strength must be positive and finite")
@@ -38,7 +38,7 @@ def production_weight_strategy(strength: float) -> WeightStrategy:
 
 @dataclass(frozen=True, slots=True)
 class InitialLengthPolicy:
-    """Метры эталона и утверждённый множитель предела P0."""
+    """Ограничение длины маршрута относительно кратчайшего пути."""
 
     minimum_length_m: float | None
     factor: float = 3.0
@@ -46,19 +46,19 @@ class InitialLengthPolicy:
 
 @dataclass(frozen=True, slots=True)
 class PopulationResult:
-    """Полная популяция или пустой результат, если её собрать не удалось."""
+    """Начальная популяция или причина, по которой её не удалось собрать."""
 
     population: tuple[Route, ...]
 
 
 def route_signature(route: Route) -> tuple[EdgeId, ...]:
-    """Сравнить всю упорядоченную хромосому, включая ключи параллельных рёбер."""
+    """Преобразовать маршрут в ключ для сравнения особей."""
 
     return route.edges
 
 
 def _minimum_valid_route(context: RouteContext) -> Route | None:
-    """Найти эталонный путь, не добавляя его скрыто в P0."""
+    """Найти допустимый кратчайший путь между точками."""
 
     def by_length(edge: EdgeId, attributes: Mapping[str, object]) -> float:
         return recover(
@@ -70,7 +70,7 @@ def _minimum_valid_route(context: RouteContext) -> Route | None:
 
 
 def check_initial_length(route_length_m: float, policy: InitialLengthPolicy) -> bool:
-    """Проверить L≤k_init·L_min в метрах, не меняя маршрут."""
+    """Проверить длину маршрута относительно предела P0."""
 
     base = policy.minimum_length_m
     factor = policy.factor
@@ -94,7 +94,7 @@ def generate_candidate(
     waypoint_pool: Sequence[Hashable] | None = None,
     waypoint_order: Mapping[Hashable, int] | None = None,
 ) -> Route | None:
-    """Соединить 1–4 случайные вершины и проверить готовую особь."""
+    """Построить и проверить один маршрут-кандидат."""
 
     if config.min_waypoints < 1 or config.max_waypoints > 4 or config.min_waypoints > config.max_waypoints:
         return None
@@ -146,7 +146,7 @@ def generate_initial_population(
     eligible: Callable[[Route], EligibilityReport] | None = None,
     initial_routes: Sequence[Route] = (),
 ) -> PopulationResult:
-    """Сохранить пригодные базовые маршруты и заполнить N конечными попытками."""
+    """Собрать начальную популяцию заданного размера."""
 
     if any(type(value) is not int or value < 1 for value in (
         config.population_size, config.max_copies, config.attempts_per_slot,

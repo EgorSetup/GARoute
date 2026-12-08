@@ -22,7 +22,7 @@ from algorithm.genetic.selection import ranking_key, tournament_select
 from algorithm.genetic.validation import validate_route
 from algorithm.models import (
     AppConfig, EasyLimits, EdgeId, EligibilityReport, GAConfig, GenerationEvent,
-    Individual, RoadEdge, Route, RouteContext, RouteMetrics, RouteValidationReport,
+    Individual, RoadEdge, Route, RouteContext, RouteMetrics,
 )
 from config import validate_config
 from errors import recover, russian_error
@@ -30,7 +30,7 @@ from errors import recover, russian_error
 
 @dataclass(frozen=True, slots=True)
 class GenerationContext:
-    """Условия одного шага; стратегия оценки передаётся отдельно."""
+    """Условия оценки и перехода к следующему поколению."""
 
     routes: RouteContext
     config: GAConfig
@@ -40,7 +40,7 @@ class GenerationContext:
 
 @dataclass(frozen=True, slots=True)
 class GenerationResult:
-    """Опубликовано только полное поколение; частичный прогресс — диагностика."""
+    """Новое поколение, счётчики операций и причина отказа."""
 
     population: tuple[Individual, ...]
     accepted_count: int
@@ -56,7 +56,7 @@ class GenerationResult:
 
 @dataclass(frozen=True, slots=True)
 class OperationStats:
-    """Полные счётчики поколения, независимо от глубины визуализации."""
+    """Счётчики попыток и операций одного поколения."""
 
     crossover_attempts: int
     crossover_changes: int
@@ -71,7 +71,7 @@ class OperationStats:
 
 @dataclass(frozen=True, slots=True)
 class GenerationSnapshot:
-    """Независимая копия принятой популяции и событий без геометрий отказов."""
+    """Сохранённая копия популяции и событий поколения."""
 
     population: tuple[Individual, ...]
     best_index: int
@@ -82,7 +82,7 @@ class GenerationSnapshot:
 
 @dataclass(frozen=True, slots=True)
 class RunInput:
-    """Переданные условия; при запуске граф и дороги копируются один раз."""
+    """Снимок входных данных одного запуска алгоритма."""
 
     initial_population: tuple[Route, ...]
     config: AppConfig
@@ -90,12 +90,11 @@ class RunInput:
     roads: Mapping[EdgeId, RoadEdge]
     traffic_levels: Mapping[EdgeId, int] = field(default_factory=dict)
     auto_scales: NormalizationScales | None = None
-    rng_seed: int | None = None  # Только внутренние воспроизводимые проверки.
 
 
 @dataclass(frozen=True, slots=True)
 class RunResult:
-    """Успешный результат или диагностическая история failed без подмены статуса."""
+    """Статус запуска, результат, история поколений и ошибка."""
 
     status: str
     stop_reason: str
@@ -111,7 +110,7 @@ class RunResult:
 
 
 def summarize_events(events: Sequence[GenerationEvent]) -> OperationStats:
-    """Считать каждое отклонение кандидата один раз, сохраняя все причины."""
+    """Свести события поколения и посчитать причины отказа."""
 
     kinds = tuple(events)
     reasons: Counter[str] = Counter()
@@ -136,7 +135,7 @@ def snapshot_generation(
     events: Sequence[GenerationEvent],
     generation: int = 0,
 ) -> GenerationSnapshot:
-    """Скопировать полную принятую популяцию с J/L/T/C и метаданными событий."""
+    """Сохранить популяцию и события текущего поколения."""
 
     if not population:
         raise ValueError("cannot snapshot an empty population")
@@ -163,19 +162,13 @@ def snapshot_generation(
                               stats, copied_events, generation)
 
 
-def process_invalid_candidate(candidate: Route, report: RouteValidationReport) -> None:
-    """Точка расширения: сейчас недопустимый кандидат только отбрасывается."""
-
-    return None
-
-
 def build_next_generation(
     current: Sequence[Individual],
     run_context: GenerationContext,
     rng: Random,
     evaluate: Callable[[Route], Individual],
 ) -> GenerationResult:
-    """Сохранить элиту и заполнить остальные места за конечное число попыток."""
+    """Собрать новое поколение за ограниченное число попыток."""
 
     config = run_context.config
     routes = run_context.routes
@@ -253,7 +246,6 @@ def build_next_generation(
                 candidate = mutation.route
             report = validate_route(candidate, routes)
             if not report.valid:
-                process_invalid_candidate(candidate, report)
                 for code in report.codes:
                     rejected[code] += 1
                 events.append(GenerationEvent("admission", parents, accepted=False, reasons=report.codes))
@@ -309,7 +301,7 @@ def build_next_generation(
 
 
 def should_stop(history: Sequence[GenerationSnapshot], config: GAConfig) -> str | None:
-    """Сначала предел переходов, затем стагнация по пригодности и исходной J."""
+    """Проверить предел поколений и условие остановки по стагнации."""
 
     if not history:
         return None
@@ -328,7 +320,7 @@ def should_stop(history: Sequence[GenerationSnapshot], config: GAConfig) -> str 
 
 
 def run_evolution(run_input: RunInput) -> RunResult:
-    """Оценить P0 и выполнить не более G_max переходов на копии условий."""
+    """Оценить начальную популяцию и выполнить генетический алгоритм."""
 
     def failed(reason: str, detail: str, history=(), best=None, scales=None,
                generation=None) -> RunResult:
@@ -406,7 +398,7 @@ def run_evolution(run_input: RunInput) -> RunResult:
         generation_context = GenerationContext(
             routes, ga, MutationPolicy(production_weight_strategy(ga.random_weight_strength)),
         )
-        rng = Random(run_input.rng_seed)
+        rng = Random()
         while (stop := should_stop(history, ga)) is None:
             step = build_next_generation(population, generation_context, rng, evaluate)
             if step.error is not None:

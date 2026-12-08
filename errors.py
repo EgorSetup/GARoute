@@ -33,7 +33,7 @@ def russian_error(code: str) -> str:
 
 # Загрузка дорожной сети и локального кэша OSM.
 class OSMLoadError(RuntimeError):
-    """Понятная ошибка загрузки дорог или отношений OSM."""
+    """Ошибка, возникшая при загрузке дорожных данных OSM."""
 
     def __init__(self, kind: str, message: str):
         self.kind = kind
@@ -56,7 +56,7 @@ def recover(operation: Callable[[], T],
 
 
 def raise_as(error: Exception, error_type: type[Exception], message: str):
-    """Перевести низкоуровневую ошибку в сообщение на русском языке."""
+    """Преобразовать системную ошибку в сообщение приложения."""
 
     raise error_type(message) from error
 

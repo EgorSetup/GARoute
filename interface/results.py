@@ -19,7 +19,7 @@ PRESET_NAMES = {"fast": "Быстрый", "short": "Экономичный",
 
 
 def run_description(record: SavedRun) -> tuple[str, ...]:
-    """Статистика последнего поколения и параметры лучшего маршрута."""
+    """Собрать краткую статистику запуска и лучшего маршрута."""
 
     stats = cost_statistics(record.outcome.history)[-1]
     best = record.outcome.best
@@ -36,7 +36,7 @@ def run_description(record: SavedRun) -> tuple[str, ...]:
 
 
 def run_settings(record: SavedRun) -> tuple[str, ...]:
-    """Снимок параметров в порядке вкладки настроек."""
+    """Собрать настройки запуска в порядке вкладки настроек."""
 
     ga, fitness = record.config.ga, record.config.fitness
     lines = [f"{name}: {getattr(ga, name)}" for name in DEFAULT_GA_SETTINGS]
@@ -60,7 +60,7 @@ def _record_population(record: SavedRun) -> PopulationResult:
 
 
 def transfer_settings(state: UIState, record: SavedRun) -> bool:
-    """Вернуть настройки запуска и его P0, показав только лучший маршрут."""
+    """Применить настройки запуска и показать его лучший маршрут."""
 
     if (state.active_run_id is not None or state.initial_population_running
             or state.routing_graph is None or state.normalized_roads is None
@@ -86,7 +86,7 @@ def transfer_settings(state: UIState, record: SavedRun) -> bool:
 
 
 def restore_initial_population(state: UIState, record: SavedRun) -> bool:
-    """Повторно использовать записанную P0 при текущих остальных настройках."""
+    """Вернуть начальную популяцию выбранного запуска."""
 
     if (state.active_run_id is not None or state.initial_population_running
             or state.routing_graph is None or state.normalized_roads is None
@@ -117,7 +117,7 @@ def restore_initial_population(state: UIState, record: SavedRun) -> bool:
 
 
 def build_playback_controls(state: UIState, on_refresh: Callable[[], None] | None = None) -> None:
-    """Листать сохранённые поколения без таймера и перерасчёта."""
+    """Показать поколения запуска кнопками вперёд и назад."""
 
     with ui.element("section").classes("results-section"):
         ui.label("Воспроизведение поколений").classes("panel-heading")
@@ -167,7 +167,7 @@ def build_playback_controls(state: UIState, on_refresh: Callable[[], None] | Non
 
 
 def build_results_panel(state: UIState) -> None:
-    """Карточки наверху, затем управление историей и четыре графика."""
+    """Показать карточки запусков, управление поколениями и графики."""
 
     cards = ui.column().classes("w-full")
 

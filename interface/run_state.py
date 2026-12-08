@@ -14,7 +14,7 @@ from interface.controls import UIState
 
 @dataclass(frozen=True, slots=True)
 class RunHandle:
-    """Идентификатор и неизменяемый для UI вход фонового расчёта."""
+    """Идентификатор запуска и его зафиксированные входные данные."""
 
     run_id: str
     run_input: RunInput
@@ -25,7 +25,7 @@ RUN_COLORS = ("#d67b35", "#268b74", "#8064b5", "#cf5571", "#397db7", "#a87e27")
 
 @dataclass(frozen=True, slots=True)
 class SavedRun:
-    """Отдельный успешный запуск с собственными настройками и историей."""
+    """Сохранённые настройки и результат одного запуска."""
 
     run_id: str
     config: AppConfig
@@ -40,7 +40,7 @@ class SavedRun:
 
 @dataclass(slots=True)
 class RunStore:
-    """До десяти запусков в памяти серверного процесса, включая перезагрузку страницы."""
+    """Хранилище последних десяти запусков."""
 
     runs: list[SavedRun] = field(default_factory=list)
 
@@ -56,7 +56,7 @@ class RunStore:
 
 
 def delete_saved_run(state: UIState, run_id: str) -> bool:
-    """Удалить запуск из текущей страницы и серверного хранилища."""
+    """Удалить запуск из истории."""
 
     record = next((item for item in state.saved_runs if item.run_id == run_id), None)
     if record is None:
@@ -84,7 +84,7 @@ def delete_saved_run(state: UIState, run_id: str) -> bool:
 
 
 def build_condition_key(state: UIState) -> ConditionKey:
-    """Сравнить только входные общие условия, исключив пресет и показ."""
+    """Собрать ключ общих условий расчёта."""
 
     fitness = state.config.fitness
     manual = (fitness.time_reference_s, fitness.length_reference_m,
@@ -102,7 +102,7 @@ def build_condition_key(state: UIState) -> ConditionKey:
 
 
 def build_run_snapshot(state: UIState) -> RunInput:
-    """Скопировать вход запуска без ссылок на изменяемый UI и его будущий результат."""
+    """Скопировать данные расчёта в отдельный снимок."""
 
     population = state.base_population or state.initial_population
     if not isinstance(population, PopulationResult) or state.routing_graph is None or state.normalized_roads is None:
@@ -119,14 +119,12 @@ def build_run_snapshot(state: UIState) -> RunInput:
 
 
 def start_run(state: UIState) -> tuple[RunHandle | None, str | None]:
-    """Проверить готовность и снять копию всех условий до запуска потока."""
+    """Проверить готовность и начать новый расчёт."""
 
     if state.active_run_id is not None:
         return None, "Расчёт уже выполняется"
     if state.initial_population_running:
         return None, "Формирование P0 ещё выполняется"
-    if state.pending_change is not None:
-        return None, "Завершите изменение условий перед расчётом"
     report = validate_config(state.config)
     if not report.ready_for_run:
         return None, "; ".join((*report.errors, *report.unresolved))
@@ -155,7 +153,7 @@ def start_run(state: UIState) -> tuple[RunHandle | None, str | None]:
 
 
 def apply_run_completion(state: UIState, run_id: str, outcome: RunResult) -> bool:
-    """Сохранить успех или ошибку лишь для текущего запуска страницы."""
+    """Сохранить результат завершившегося расчёта."""
 
     if state.active_run_id != run_id:
         return False
@@ -189,7 +187,7 @@ def apply_run_completion(state: UIState, run_id: str, outcome: RunResult) -> boo
 
 def append_run_result(state: UIState, run_id: str, run_input: RunInput,
                       outcome: RunResult, condition_key: ConditionKey | None = None) -> SavedRun:
-    """Добавить завершённый запуск с новым ID, включая повтор того же пресета."""
+    """Добавить успешный запуск в историю."""
 
     if outcome.status != "completed":
         raise ValueError("only completed runs can be compared")
@@ -213,7 +211,7 @@ def append_run_result(state: UIState, run_id: str, run_input: RunInput,
 
 
 def select_run(state: UIState, run_id: str) -> bool:
-    """Переключить только сохранённую историю выбранного запуска."""
+    """Показать выбранный запуск из истории."""
 
     if state.active_run_id is not None:
         return False

@@ -13,59 +13,59 @@ GAROUTE_BBOX = (30.342574, 59.988787, 30.427426, 60.031213)
 GAROUTE_URBAN_CONTEXT = True
 OVERPASS_URL = "https://maps.mail.ru/osm/tools/overpass/api"
 
-# Q02-C RESOLVED / VERIFY: рабочая таблица до сквозной проверки модели.
+# Коэффициент скорости для уровней пробок 1–10.
 TRAFFIC_SPEED_FACTORS = {level: (11 - level) / 10 for level in range(1, 11)}
 
-# T/L/C: Q04 VERIFY для Лёгкого; ограничения Q05 остаются отдельным решением.
+# Веса критериев: время, длина и сложность.
 PRESET_WEIGHTS = {
     "fast": (1.0, 0.0, 0.0),
     "short": (0.0, 1.0, 0.0),
     "easy": (0.15, 0.10, 0.75),
 }
-EASY_DELTA_DEFAULT = 0.5  # Q05-C RESOLVED / VERIFY
+EASY_DELTA_DEFAULT = 0.5  # Допустимое превышение для пресета «Лёгкий».
 EASY_DELTA_MAX = 2.0
 
 
 @dataclass(frozen=True, slots=True)
 class PenaltyDefinition:
-    """Позиция штрафа и статус доступности признака в текущей модели."""
+    """Идентификатор штрафа, название и диапазон баллов."""
 
     id: str
     name: str
-    evidence_note: str
-    feature_available: bool | None = None
-    working_points: float | None = None
-    maximum_points: float | None = None
+    working_points: float
+    maximum_points: float
 
 
 _PENALTY_CATALOG = (
-    PenaltyDefinition("P02", "Левый поворот", "Касательные разных OSM way на перекрёстке; Q04 VERIFY.", None, 5, 15),
-    PenaltyDefinition("P03", "Разворот", "Поворот ≥150° на перекрёстке; Q04 VERIFY.", None, 12, 30),
-    PenaltyDefinition("P10", "Пересечение трамвайных путей", "Узел tram_level_crossing без конфликта уровня; VERIFY.", None, 5, 20),
-    PenaltyDefinition("P11", "Железнодорожный переезд", "Узел railway=level_crossing без конфликта уровня.", None, 8, 25),
-    PenaltyDefinition("P12", "Многополосный участок", "≥3 полос в направлении движения; за 100 м.", None, 0.5, 5),
-    PenaltyDefinition("P13", "Узкая жилая улица", "Жилая дорога с шириной <3,5 м; за 100 м.", None, 2, 10),
+    PenaltyDefinition("P02", "Левый поворот", 5, 15),
+    PenaltyDefinition("P03", "Разворот", 12, 30),
+    PenaltyDefinition("P10", "Пересечение трамвайных путей", 5, 20),
+    PenaltyDefinition("P11", "Железнодорожный переезд", 8, 25),
+    PenaltyDefinition("P12", "Многополосный участок", 0.5, 5),
+    PenaltyDefinition("P13", "Узкая жилая улица", 2, 10),
 )
 
 
 def penalty_catalog() -> tuple[PenaltyDefinition, ...]:
-    """Вернуть актуальный состав штрафов и рабочие числовые пределы."""
+    """Вернуть список штрафов, используемых в расчёте."""
 
     return _PENALTY_CATALOG
 
 
 def working_penalty_defaults() -> tuple[float, ...]:
-    """Рабочие баллы Q04 VERIFY, отдельно от исторически утверждённых чисел."""
+    """Вернуть стандартные значения активных штрафов."""
 
     return tuple(item.working_points for item in _PENALTY_CATALOG)
 
 
 def working_penalty_maxima() -> tuple[float, ...]:
+    """Вернуть верхние пределы активных штрафов."""
+
     return tuple(item.maximum_points for item in _PENALTY_CATALOG)
 
 
-# Настройки по умолчанию в порядке полей вкладки «Настройки».
-# 1. Начальная популяция; 2. ГА; 3. Мутация; 4. Стагнация.
+# Значения по умолчанию в порядке разделов вкладки «Настройки».
+# Начальная популяция, ГА, мутация, стагнация.
 DEFAULT_GA_SETTINGS = {
     "population_size": 10,
     "initial_length_factor": 3.0,
@@ -73,19 +73,19 @@ DEFAULT_GA_SETTINGS = {
     "max_waypoints": 4,
     "attempts_per_slot": 300,
     "max_copies": 2,
-    "random_weight_strength": 1.0,  # Q06-C VERIFY
+    "random_weight_strength": 1.0,  # Разброс случайного множителя веса ребра.
     "elite_count": 2,
     "crossover_probability": 0.8,
     "tournament_size": 3,
     "mutation_method": "A",
     "mutation_probability": 0.3,
     "stagnation_enabled": False,
-    "stagnation_window": 10,  # Q06-C VERIFY
+    "stagnation_window": 10,  # Поколения без улучшения до остановки.
     "max_generations": 50,
-    "segment_length_m": 500.0,  # Длина сегмента пробки, без поля в настройках
+    "segment_length_m": 500.0,  # Длина сегмента пробок в метрах.
 }
 
-# 5. Fitness; 6. Нормализация; 7. Штрафы.
+# Fitness, нормализация, штрафы.
 DEFAULT_FITNESS_SETTINGS = {
     "preset": "fast",
     "weights": PRESET_WEIGHTS["fast"],
@@ -100,7 +100,7 @@ DEFAULT_FITNESS_SETTINGS = {
 
 
 def default_config() -> AppConfig:
-    """Создать настройки с утверждёнными и явно помеченными VERIFY значениями."""
+    """Создать конфигурацию со значениями по умолчанию."""
 
     return AppConfig(ga=GAConfig(**DEFAULT_GA_SETTINGS),
                      fitness=FitnessConfig(**DEFAULT_FITNESS_SETTINGS))
@@ -119,7 +119,7 @@ def _positive_number(value: object) -> bool:
 
 
 def _check_ga(config: GAConfig, errors: list[str], unresolved: list[str]) -> None:
-    """Проверить размер популяции и параметры операторов."""
+    """Проверить параметры генетического алгоритма."""
 
     if not _integer_at_least(config.population_size, 1):
         errors.append("population_size должен быть положительным целым")
@@ -157,11 +157,11 @@ def _check_ga(config: GAConfig, errors: list[str], unresolved: list[str]) -> Non
         errors.append("mutation_method должен быть A или B")
 
     if config.random_weight_strength is None:
-        unresolved.append("Q06-C: сила случайных поисковых весов не согласована")
+        unresolved.append("Не задана сила случайных поисковых весов")
     elif not _positive_number(config.random_weight_strength):
         errors.append("random_weight_strength должен быть положительным конечным")
     if config.stagnation_window is None:
-        unresolved.append("Q06-C: окно стагнации не согласовано")
+        unresolved.append("Не задано окно стагнации")
     elif not _integer_at_least(config.stagnation_window, 1):
         errors.append("stagnation_window должен быть положительным целым")
     if type(config.stagnation_enabled) is not bool:
@@ -169,7 +169,7 @@ def _check_ga(config: GAConfig, errors: list[str], unresolved: list[str]) -> Non
 
 
 def _check_fitness(config: FitnessConfig, errors: list[str], unresolved: list[str]) -> None:
-    """Отделить ошибки введённых значений от отсутствующих решений."""
+    """Проверить параметры стоимости и нормализации."""
 
     if config.preset is None:
         unresolved.append("Пресет не выбран")
@@ -177,7 +177,7 @@ def _check_fitness(config: FitnessConfig, errors: list[str], unresolved: list[st
         errors.append("preset неизвестен")
 
     if config.weights is None:
-        unresolved.append("Q04-C: веса Fitness не заданы")
+        unresolved.append("Не заданы веса Fitness")
     elif len(config.weights) != 3 or any(
         not _finite_number(value) or value < 0 for value in config.weights
     ) or not isclose(sum(config.weights), 1.0, abs_tol=1e-9):
@@ -195,7 +195,7 @@ def _check_fitness(config: FitnessConfig, errors: list[str], unresolved: list[st
     ):
         errors.append("penalties: число значений не соответствует каталогу")
     elif any(value > maximum for value, maximum in zip(config.penalties, working_penalty_maxima())):
-        errors.append("penalties: значение превышает рабочий предел Q04 VERIFY")
+        errors.append("penalties: значение превышает допустимый предел")
 
     if config.normalization_mode is None:
         unresolved.append("Режим нормализации не выбран")
@@ -215,12 +215,12 @@ def _check_fitness(config: FitnessConfig, errors: list[str], unresolved: list[st
         if value is not None and (not _finite_number(value) or not 0 <= value <= EASY_DELTA_MAX):
             errors.append(f"{name} должен быть в диапазоне 0–200%")
         if config.preset == "easy" and value is None:
-            unresolved.append(f"Q05-C: {name} не согласован")
+            unresolved.append(f"{name}: значение не задано для пресета «Лёгкий»")
 
 
 
 def validate_config(config: AppConfig) -> ValidationReport:
-    """Проверить настройку перед запуском, не подставляя значения за пользователя."""
+    """Собрать ошибки и недостающие параметры конфигурации."""
 
     errors: list[str] = []
     unresolved: list[str] = []
