@@ -62,9 +62,6 @@ STYLE = """
     border: 1px solid var(--line); border-radius: 12px; overflow: hidden;
     background: #f4f7f8; }
   .map-canvas { width: 100%; height: 100%; min-height: 500px; }
-  .map-attribution { position: absolute; right: 3px; bottom: 3px; z-index: 500;
-    background: rgba(255,255,255,.85); padding: 1px 5px; font-size: 10px;
-    color: #475569; pointer-events: none; }
   .right-panel { padding: 0; display: flex; flex-direction: column; min-height: 0; }
   .right-panel .q-tabs { border-bottom: 1px solid var(--line); }
   .right-panel .q-tab-panels { flex: 1; min-height: 0; overflow-y: auto; }
