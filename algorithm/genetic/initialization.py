@@ -19,15 +19,15 @@ def production_weight_strategy(strength: float) -> WeightStrategy:
     """Задать случайные веса для поиска разнообразных путей."""
 
     if type(strength) not in (int, float) or not isfinite(strength) or strength <= 0:
-        raise ValueError("random weight strength must be positive and finite")
+        raise ValueError("Сила случайного веса должна быть положительной и конечной")
 
     def weight(edge: EdgeId, attributes: Mapping[str, object], rng: Random) -> float:
         length = float(attributes["length"])
         if not isfinite(length) or length <= 0:
-            raise ValueError
+            raise ValueError("Длина ребра должна быть положительной и конечной")
         result = length * 2 ** rng.uniform(-strength, strength)
         if not isfinite(result) or result <= 0:
-            raise ValueError
+            raise ValueError("Вес ребра должен быть положительным и конечным")
         return result
 
     return weight

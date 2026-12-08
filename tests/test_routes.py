@@ -143,5 +143,5 @@ def test_connector_weight_and_invalid_weight(route_context: RouteContext) -> Non
         Route(((1, 2, 1), (2, 5, 0), (5, 6, 0))),
         Route(((1, 3, 0), (3, 5, 0), (5, 6, 0))),
     )
-    with pytest.raises(ValueError, match="positive and finite"):
+    with pytest.raises(ValueError, match="положительным и конечным"):
         find_connector(1, 6, route_context, Random(0), weight=lambda edge, attrs: 0)

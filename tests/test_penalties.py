@@ -174,5 +174,5 @@ def test_nonfinite_policy_rejected():
         {1: (30.0, 60.0), 2: (30.01, 60.0)},
         [(1, 2, 0, {"osmid": 11})],
     )
-    with pytest.raises(ValueError, match="invalid penalty policy"):
+    with pytest.raises(ValueError, match="Некорректные настройки штрафов"):
         extract_penalty_events(route, context, replace(policy, distance_unit_m=float("inf")))

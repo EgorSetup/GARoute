@@ -18,7 +18,7 @@ def crossover(
     """Обменять части маршрутов в общей допустимой вершине."""
 
     if not validate_route(parent_a.route, context).valid or not validate_route(parent_b.route, context).valid:
-        raise ValueError("crossover parents must be valid routes")
+        raise ValueError("Родительские особи должны содержать допустимые маршруты")
     original = Route(parent_a.route.edges)
     positions_a = {vertex: index + 1 for index, vertex in enumerate(_internal_vertices(parent_a.route))}
     positions_b = {vertex: index + 1 for index, vertex in enumerate(_internal_vertices(parent_b.route))}

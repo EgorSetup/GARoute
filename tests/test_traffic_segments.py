@@ -141,13 +141,13 @@ def test_crossing_roads_independent() -> None:
 def test_missing_coverage_and_invalid_level_are_errors() -> None:
     edge_id = (1, 2, 0)
     missing = SegmentCollection((), (), ((edge_id, 100),))
-    with pytest.raises(ValueError, match="missing or unexpected"):
+    with pytest.raises(ValueError, match="Покрытие рёбер не совпадает с целевой сетью"):
         assign_edge_levels(missing, {})
     invalid = coverage_example((100,))
-    with pytest.raises(ValueError, match="traffic levels"):
+    with pytest.raises(ValueError, match="Уровни пробок"):
         assign_edge_levels(invalid, {"s0": 12})
     marked = replace(invalid, issues=(SegmentationIssue(edge_id, "missing_coverage"),))
-    with pytest.raises(ValueError, match="uncovered"):
+    with pytest.raises(ValueError, match="непокрытых"):
         assign_edge_levels(marked, {})
-    with pytest.raises(ValueError, match="target edge lengths required"):
+    with pytest.raises(ValueError, match="Для проверки покрытия нужны длины целевых рёбер"):
         assign_edge_levels(replace(invalid, target_lengths=()), {})

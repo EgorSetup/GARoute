@@ -39,16 +39,16 @@ def test_tournament_seed() -> None:
 
 @pytest.mark.parametrize("size", (0, -1, 5, 1.5, True))
 def test_tournament_invalid_size(size) -> None:
-    with pytest.raises(ValueError, match="tournament size"):
+    with pytest.raises(ValueError, match="Размер турнира"):
         tournament_select(population(), size, Random(0))
 
 
 def test_tournament_invalid_cost() -> None:
     members = population()
     invalid = members + (Individual(Route(((1, 5, 0),)), float("nan")),)
-    with pytest.raises(ValueError, match="finite"):
+    with pytest.raises(ValueError, match="Значение J у особи должно быть конечным"):
         tournament_select(invalid, 3, Random(0))
-    with pytest.raises(ValueError, match="tournament size"):
+    with pytest.raises(ValueError, match="Размер турнира"):
         tournament_select((), 1, Random(0))
 
 

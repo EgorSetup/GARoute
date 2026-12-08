@@ -91,13 +91,13 @@ def calculate_penalties(events: PenaltyEvents, coefficients: tuple[float, ...]) 
         type(value) not in (int, float) or not isfinite(value) or value < 0 or value > maximum
         for value, maximum in zip(coefficients, maxima)
     ):
-        raise ValueError("invalid penalty coefficients")
+        raise ValueError("Некорректные коэффициенты штрафов")
     buckets: dict[str, list[PenaltyEvent]] = {category: [] for category in PENALTY_IDS}
     for event in events.observations:
         if (event.category not in buckets or event.status not in (PRESENT, ABSENT, UNKNOWN, UNSUPPORTED)
                 or type(event.quantity) not in (int, float) or not isfinite(event.quantity)
                 or event.quantity < 0 or (event.status != PRESENT and event.quantity != 0)):
-            raise ValueError("invalid penalty event")
+            raise ValueError("Некорректное событие для расчёта штрафа")
         buckets[event.category].append(event)
     lines = []
     for category, coefficient in zip(PENALTY_IDS, coefficients):
@@ -106,7 +106,7 @@ def calculate_penalties(events: PenaltyEvents, coefficients: tuple[float, ...]) 
         quantity = fsum(event.quantity for event in confirmed)
         subtotal = quantity * coefficient
         if not isfinite(subtotal):
-            raise ValueError("penalty subtotal overflow")
+            raise ValueError("Промежуточная сумма штрафов вышла за допустимый диапазон")
         lines.append(PenaltyLine(category, quantity, coefficient, subtotal, confirmed, uncertain))
     return PenaltyBreakdown(tuple(lines), fsum(line.subtotal for line in lines))
 
@@ -119,7 +119,7 @@ def calculate_complexity(breakdown: PenaltyBreakdown) -> float:
             or any(not isfinite(line.subtotal) or line.subtotal < 0 for line in breakdown.lines)
             or not isfinite(fsum(line.subtotal for line in breakdown.lines))
             or not abs(fsum(line.subtotal for line in breakdown.lines) - breakdown.total) <= 1e-9):
-        raise ValueError("invalid penalty breakdown")
+        raise ValueError("Некорректный состав штрафов")
     return breakdown.total
 
 
@@ -203,7 +203,7 @@ def extract_penalty_events(route: Route, context: RouteContext, policy: PenaltyP
 
     report = validate_route(route, context)
     if not report.valid:
-        raise ValueError(f"invalid route: {', '.join(report.codes)}")
+        raise ValueError(f"Некорректный маршрут: {', '.join(report.codes)}")
     if not (
         all(type(value) in (int, float) and isfinite(value) for value in (
             policy.turn_min_degrees, policy.uturn_min_degrees,
@@ -213,17 +213,17 @@ def extract_penalty_events(route: Route, context: RouteContext, policy: PenaltyP
         and type(policy.multilane_min) is int and policy.multilane_min >= 1
         and policy.narrow_width_m > 0 and policy.distance_unit_m > 0
     ):
-        raise ValueError("invalid penalty policy")
+        raise ValueError("Некорректные настройки штрафов")
     roads = [policy.roads[edge_id] for edge_id in route.edges]
     if any(not isfinite(edge.length_m) or edge.length_m <= 0 for edge in roads):
-        raise ValueError("road length must be positive and finite")
+        raise ValueError("Длина дороги должна быть положительной и конечной")
     observations: list[PenaltyEvent] = []
     seen: set[tuple[str, str | None]] = set()
 
     def add(category: str, status: str, object_id: str | None, quantity: float,
             source: str, detail: str = "") -> None:
         if category not in PENALTY_IDS or status not in (PRESENT, ABSENT, UNKNOWN, UNSUPPORTED):
-            raise ValueError("invalid penalty observation")
+            raise ValueError("Некорректные данные для расчёта штрафа")
         key = (category, object_id)
         if object_id is not None and key in seen:
             return
@@ -260,7 +260,8 @@ def extract_penalty_events(route: Route, context: RouteContext, policy: PenaltyP
         if rail_category is not None:
             status = PRESENT if _at_grade(node_attrs, edge) else UNKNOWN
             add(rail_category, status, node_object, 1 if status == PRESENT else 0,
-                f"node.railway={railway}", "конфликт с bridge/tunnel/layer" if status == UNKNOWN else "")
+                f"node.railway={railway}", "конфликт с мостом, тоннелем или уровнем дороги"
+                if status == UNKNOWN else "")
 
 
         if index:

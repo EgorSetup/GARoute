@@ -186,11 +186,11 @@ def _read_cache(request: dict, paths: tuple[Path, Path, Path]) -> RoadData | Non
         if (metadata["request"] != request or not graph_path.exists() or not relations_path.exists()
                 or metadata["graph_sha256"] != _hash_file(graph_path)
                 or metadata["relations_sha256"] != _hash_file(relations_path)):
-            raise ValueError("cache manifest mismatch")
+            raise ValueError("Состав кэша не соответствует манифесту")
         graph = _validate_graph(ox.load_graphml(filepath=graph_path))
         relations = json.loads(relations_path.read_text(encoding="utf-8"))
         if not isinstance(relations, list):
-            raise ValueError("invalid cached relations")
+            raise ValueError("Кэш содержит некорректные связи OSM")
         return RoadData(graph, tuple(relations))
 
     return recover(

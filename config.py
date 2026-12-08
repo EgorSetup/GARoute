@@ -122,50 +122,61 @@ def _check_ga(config: GAConfig, errors: list[str], unresolved: list[str]) -> Non
     """Проверить параметры генетического алгоритма."""
 
     if not _integer_at_least(config.population_size, 1):
-        errors.append("population_size должен быть положительным целым")
+        errors.append("Размер популяции должен быть положительным целым числом")
     if (
         not _integer_at_least(config.elite_count, 0)
         or not _integer_at_least(config.population_size, 1)
         or config.elite_count >= config.population_size
     ):
-        errors.append("elite_count должен удовлетворять 0 <= E < N")
+        errors.append("Число элитных особей должно быть от 0 до N − 1")
     if (
         not _integer_at_least(config.tournament_size, 1)
         or not _integer_at_least(config.population_size, 1)
         or config.tournament_size > config.population_size
     ):
-        errors.append("tournament_size должен удовлетворять 1 <= k <= N")
+        errors.append("Размер турнира должен быть от 1 до N")
 
-    for name in ("max_generations", "max_copies", "attempts_per_slot", "min_waypoints"):
+    for name, label in (
+        ("max_generations", "Число поколений"),
+        ("max_copies", "Число копий одного маршрута"),
+        ("attempts_per_slot", "Число попыток заполнения места"),
+        ("min_waypoints", "Минимальное число промежуточных точек"),
+    ):
         if not _integer_at_least(getattr(config, name), 1):
-            errors.append(f"{name} должен быть положительным целым")
+            errors.append(f"{label} должно быть положительным целым числом")
     if (
         not _integer_at_least(config.min_waypoints, 1)
         or not _integer_at_least(config.max_waypoints, 1)
         or config.max_waypoints < config.min_waypoints
     ):
-        errors.append("max_waypoints должен быть не меньше min_waypoints")
+        errors.append("Максимальное число промежуточных точек должно быть не меньше минимального")
 
-    for name in ("crossover_probability", "mutation_probability"):
+    for name, label in (
+        ("crossover_probability", "Вероятность скрещивания"),
+        ("mutation_probability", "Вероятность мутации"),
+    ):
         value = getattr(config, name)
         if not _finite_number(value) or not 0 <= value <= 1:
-            errors.append(f"{name} должен быть конечным числом от 0 до 1")
-    for name in ("initial_length_factor", "segment_length_m"):
+            errors.append(f"{label} должна быть конечным числом от 0 до 1")
+    for name, label, verb in (
+        ("initial_length_factor", "Множитель начальной длины маршрута", "должен"),
+        ("segment_length_m", "Длина сегмента", "должна"),
+    ):
         if not _positive_number(getattr(config, name)):
-            errors.append(f"{name} должен быть положительным конечным числом")
+            errors.append(f"{label} {verb} быть положительным конечным числом")
     if config.mutation_method not in ("A", "B"):
-        errors.append("mutation_method должен быть A или B")
+        errors.append("Метод мутации должен быть A или B")
 
     if config.random_weight_strength is None:
         unresolved.append("Не задана сила случайных поисковых весов")
     elif not _positive_number(config.random_weight_strength):
-        errors.append("random_weight_strength должен быть положительным конечным")
+        errors.append("Сила случайных поисковых весов должна быть положительной и конечной")
     if config.stagnation_window is None:
         unresolved.append("Не задано окно стагнации")
     elif not _integer_at_least(config.stagnation_window, 1):
-        errors.append("stagnation_window должен быть положительным целым")
+        errors.append("Окно стагнации должно быть положительным целым числом")
     if type(config.stagnation_enabled) is not bool:
-        errors.append("stagnation_enabled должен быть логическим значением")
+        errors.append("Флаг остановки по стагнации должен быть логическим значением")
 
 
 def _check_fitness(config: FitnessConfig, errors: list[str], unresolved: list[str]) -> None:
@@ -174,48 +185,55 @@ def _check_fitness(config: FitnessConfig, errors: list[str], unresolved: list[st
     if config.preset is None:
         unresolved.append("Пресет не выбран")
     elif config.preset not in ("fast", "short", "easy", "custom"):
-        errors.append("preset неизвестен")
+        errors.append("Неизвестный пресет функции приспособленности")
 
     if config.weights is None:
         unresolved.append("Не заданы веса Fitness")
     elif len(config.weights) != 3 or any(
         not _finite_number(value) or value < 0 for value in config.weights
     ) or not isclose(sum(config.weights), 1.0, abs_tol=1e-9):
-        errors.append("weights: нужны три неотрицательных конечных веса с суммой 1")
+        errors.append("Нужны три неотрицательных конечных веса с суммой 1")
     elif config.preset in PRESET_WEIGHTS and any(
         not isclose(actual, fixed, rel_tol=0, abs_tol=1e-9)
         for actual, fixed in zip(config.weights, PRESET_WEIGHTS[config.preset])
     ):
-        errors.append("weights: готовый пресет имеет фиксированные веса")
+        errors.append("У выбранного пресета фиксированные веса")
 
     if config.penalties is None:
         unresolved.append("Штрафы сложности не заданы")
     elif len(config.penalties) != len(_PENALTY_CATALOG) or any(
         not _finite_number(value) or value < 0 for value in config.penalties
     ):
-        errors.append("penalties: число значений не соответствует каталогу")
+        errors.append("Число значений штрафов не соответствует каталогу")
     elif any(value > maximum for value, maximum in zip(config.penalties, working_penalty_maxima())):
-        errors.append("penalties: значение превышает допустимый предел")
+        errors.append("Значение штрафа превышает допустимый предел")
 
     if config.normalization_mode is None:
         unresolved.append("Режим нормализации не выбран")
     elif config.normalization_mode not in ("auto", "manual"):
-        errors.append("normalization_mode должен быть auto или manual")
+        errors.append("Режим нормализации должен быть автоматическим или ручным")
 
-    references = ("time_reference_s", "length_reference_m", "complexity_reference")
-    for name in references:
+    references = (
+        ("time_reference_s", "Эталон времени"),
+        ("length_reference_m", "Эталон длины"),
+        ("complexity_reference", "Эталон сложности"),
+    )
+    for name, label in references:
         value = getattr(config, name)
         if value is not None and not _positive_number(value):
-            errors.append(f"{name} должен быть положительным конечным числом")
+            errors.append(f"{label} должен быть положительным конечным числом")
         if config.normalization_mode == "manual" and value is None:
-            unresolved.append(f"{name}: ручной эталон не задан")
+            unresolved.append(f"Не задан ручной {label.lower()}")
 
-    for name in ("easy_length_delta", "easy_time_delta"):
+    for name, label in (
+        ("easy_length_delta", "Допуск по длине"),
+        ("easy_time_delta", "Допуск по времени"),
+    ):
         value = getattr(config, name)
         if value is not None and (not _finite_number(value) or not 0 <= value <= EASY_DELTA_MAX):
-            errors.append(f"{name} должен быть в диапазоне 0–200%")
+            errors.append(f"{label} должен быть в диапазоне 0–200%")
         if config.preset == "easy" and value is None:
-            unresolved.append(f"{name}: значение не задано для пресета «Лёгкий»")
+            unresolved.append(f"{label} не задан для пресета «Лёгкий»")
 
 
 

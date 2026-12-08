@@ -106,7 +106,7 @@ def build_run_snapshot(state: UIState) -> RunInput:
 
     population = state.base_population or state.initial_population
     if not isinstance(population, PopulationResult) or state.routing_graph is None or state.normalized_roads is None:
-        raise ValueError("P0 or road graph is unavailable")
+        raise ValueError("Нет начальной популяции или дорожного графа для расчёта")
     frozen_config = deepcopy(state.config)
     return RunInput(
         tuple(deepcopy(population.population)), frozen_config,
@@ -190,9 +190,9 @@ def append_run_result(state: UIState, run_id: str, run_input: RunInput,
     """Добавить успешный запуск в историю."""
 
     if outcome.status != "completed":
-        raise ValueError("only completed runs can be compared")
+        raise ValueError("Сравнивать можно только завершённые запуски")
     if any(run.run_id == run_id for run in state.saved_runs):
-        raise ValueError("duplicate run ID")
+        raise ValueError("Идентификатор запуска уже используется")
     record = SavedRun(
         run_id, run_input.config,
         run_input.routes.start, run_input.routes.end, outcome,

@@ -64,7 +64,7 @@ def test_no_baseline_injection(route_context: RouteContext) -> None:
 
 
 def test_invalid_weight_and_range(route_context: RouteContext) -> None:
-    with pytest.raises(ValueError, match="positive and finite"):
+    with pytest.raises(ValueError, match="положительным и конечным"):
         generate_candidate(route_context, GAConfig(), FixedWaypointRng((4,)), lambda edge, attrs, rng: 0)
     invalid = replace(GAConfig(), min_waypoints=0)
     assert generate_candidate(route_context, invalid, Random(0), by_length) is None

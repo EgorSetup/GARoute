@@ -48,7 +48,7 @@ def test_traffic_slowdown(metrics_case):
     assert speed_factor(1) == 1
     assert speed_factor(10) == pytest.approx(0.1)
     assert calculate_travel_time(route, context, model) == pytest.approx(40)
-    with pytest.raises(ValueError, match="invalid traffic level"):
+    with pytest.raises(ValueError, match="Недопустимый уровень пробок"):
         speed_factor(0)
     assert speed_factor(6, {6: 0.25}) == 0.25
 
@@ -56,11 +56,11 @@ def test_traffic_slowdown(metrics_case):
 def test_closed_before_division(metrics_case):
     context, route, model = metrics_case
     model = replace(model, levels={(2, 5, 0): 11})
-    with pytest.raises(ValueError, match="closed edge"):
+    with pytest.raises(ValueError, match="закрыто для проезда"):
         calculate_travel_time(route, context, model)
-    with pytest.raises(ValueError, match="closed edge"):
+    with pytest.raises(ValueError, match="закрыто для проезда"):
         calculate_length(route, context, model)
-    with pytest.raises(ValueError, match="closes"):
+    with pytest.raises(ValueError, match="закрывает ребро"):
         speed_factor(11)
 
 
@@ -70,7 +70,7 @@ def test_missing_speed_policy(metrics_case):
     roads[(2, 5, 0)] = road((2, 5, 0), 200, None)
     model = replace(model, roads=roads)
     assert not all_required_speeds_known(context, model)
-    with pytest.raises(ValueError, match="unknown or invalid speed"):
+    with pytest.raises(ValueError, match="Скорость ребра .* неизвестна или некорректна"):
         calculate_travel_time(route, context, model)
     assert all_required_speeds_known(context, replace(model, levels={(2, 5, 0): 11}))
 
@@ -88,9 +88,9 @@ def test_normalized_assumed_speed_is_used_without_manual_settings(metrics_case):
 
 def test_invalid_route_and_nonfinite(metrics_case):
     context, route, model = metrics_case
-    with pytest.raises(ValueError, match="invalid route"):
+    with pytest.raises(ValueError, match="Некорректный маршрут"):
         calculate_length(Route(((1, 2, 0), (5, 6, 0))), context, model)
     roads = dict(model.roads)
     roads[(1, 2, 0)] = road((1, 2, 0), float("inf"), 36)
-    with pytest.raises(ValueError, match="invalid length"):
+    with pytest.raises(ValueError, match="Недопустимая длина ребра"):
         calculate_travel_time(route, context, replace(model, roads=roads))

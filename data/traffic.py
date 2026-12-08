@@ -97,15 +97,15 @@ def _geometry_lengths(edge: RoadEdge) -> tuple[float, ...]:
         or not -180 <= point[0] <= 180 or not -90 <= point[1] <= 90
         for point in points
     ):
-        raise ValueError("invalid_geometry")
+        raise ValueError("Некорректная геометрия")
     cumulative = [0.0]
     for first, second in zip(points, points[1:]):
         _, _, distance = _GEOD.inv(*first, *second)
         if not isfinite(distance) or distance < 0:
-            raise ValueError("invalid_geometry")
+            raise ValueError("Некорректная геометрия")
         cumulative.append(cumulative[-1] + distance)
     if cumulative[-1] <= 0:
-        raise ValueError("invalid_geometry")
+        raise ValueError("Некорректная геометрия")
     return tuple(cumulative)
 
 
@@ -122,7 +122,7 @@ def _point_at(points: tuple[tuple[float, float], ...], distances: tuple[float, .
         azimuth, _, length = _GEOD.inv(*first, *second)
         lon, lat, _ = _GEOD.fwd(*first, azimuth, target - distances[index])
         return lon, lat
-    raise ValueError("invalid_geometry")
+    raise ValueError("Некорректная геометрия")
 
 
 def _slice_geometry(edge: RoadEdge, distances: tuple[float, ...],
@@ -186,11 +186,11 @@ def build_visual_segments(
 
     if (type(segment_length) not in (int, float) or not isfinite(segment_length)
             or segment_length <= 0):
-        raise ValueError("segment length must be positive and finite")
+        raise ValueError("Длина сегмента должна быть положительной и конечной")
     if street_policy != "osm_way":
-        raise ValueError("unsupported street policy")
+        raise ValueError("Неподдерживаемое правило объединения улиц")
     if not isinstance(road_data.graph, nx.MultiDiGraph):
-        raise ValueError("road data requires MultiDiGraph")
+        raise ValueError("Дорожные данные должны быть ориентированным мультиграфом")
     by_way: dict[int, list[EdgeId]] = defaultdict(list)
     geometry_lengths: dict[EdgeId, tuple[float, ...]] = {}
     issues: list[SegmentationIssue] = []
@@ -209,7 +209,7 @@ def build_visual_segments(
             continue
         measured = recover(lambda: _geometry_lengths(edge), (ValueError,), lambda error: error)
         if isinstance(measured, ValueError):
-            issues.append(SegmentationIssue(edge_id, str(measured)))
+            issues.append(SegmentationIssue(edge_id, "invalid_geometry"))
             continue
         geometry_lengths[edge_id] = measured
         by_way[edge.osm_way_ids[0]].append(edge_id)
@@ -245,7 +245,7 @@ def build_visual_segments(
                     remaining = segment_length - accumulated
                     end = min(edge.length_m, start + remaining)
                     if end <= start:
-                        raise ValueError(f"segment length cannot advance on {edge_id!r}")
+                        raise ValueError(f"Длина сегмента не увеличивается на ребре {edge_id!r}")
                     piece = _slice_geometry(edge, geometry_lengths[edge_id], start, end)
                     if not geometry:
                         geometry.extend(piece)
@@ -290,18 +290,18 @@ def assign_edge_levels(
     """Назначить рёбрам уровни покрывающих их сегментов."""
 
     if policy != "dominant_coverage":
-        raise ValueError("unsupported coverage policy")
+        raise ValueError("Неподдерживаемое правило покрытия рёбер")
     if coverage.issues:
-        raise ValueError(f"segmentation has {len(coverage.issues)} uncovered or invalid edges")
+        raise ValueError(f"После сегментации осталось непокрытых или некорректных рёбер: {len(coverage.issues)}")
     segment_ids = {segment.segment_id for segment in coverage.segments}
     if len(segment_ids) != len(coverage.segments):
-        raise ValueError("duplicate segment id")
+        raise ValueError("Идентификатор сегмента повторяется")
     unknown_ids = set(segment_levels) - segment_ids
     if unknown_ids:
-        raise ValueError(f"unknown segment ids: {sorted(unknown_ids)!r}")
+        raise ValueError(f"Неизвестные идентификаторы сегментов: {sorted(unknown_ids)!r}")
     if any(type(level) is not int or not 1 <= level <= 11
            for level in segment_levels.values()):
-        raise ValueError("traffic levels must be integers from 1 to 11")
+        raise ValueError("Уровни пробок должны быть целыми числами от 1 до 11")
 
     lengths: dict[EdgeId, dict[str, float]] = defaultdict(lambda: defaultdict(float))
     intervals: dict[EdgeId, list[CoveredInterval]] = defaultdict(list)
@@ -311,26 +311,26 @@ def assign_edge_levels(
                     or type(interval.end_m) not in (int, float)
                     or not isfinite(interval.start_m) or not isfinite(interval.end_m)
                     or interval.start_m < 0 or interval.end_m <= interval.start_m):
-                raise ValueError(f"invalid coverage interval: {interval.edge_id!r}")
+                raise ValueError(f"Некорректный интервал покрытия ребра {interval.edge_id!r}")
             lengths[interval.edge_id][segment.segment_id] += interval.end_m - interval.start_m
             intervals[interval.edge_id].append(interval)
 
     expected = dict(coverage.target_lengths)
     if len(expected) != len(coverage.target_lengths):
-        raise ValueError("duplicate target edge")
+        raise ValueError("Целевое ребро указано повторно")
     if lengths and not expected:
-        raise ValueError("target edge lengths required for coverage validation")
+        raise ValueError("Для проверки покрытия нужны длины целевых рёбер")
     if expected and set(lengths) != set(expected):
-        raise ValueError("missing or unexpected edge coverage")
+        raise ValueError("Покрытие рёбер не совпадает с целевой сетью")
     for edge_id, total_length in expected.items():
         ordered = sorted(intervals[edge_id], key=lambda item: item.start_m)
         previous = 0.0
         for interval in ordered:
             if interval.start_m != previous:
-                raise ValueError(f"gap or overlap in edge coverage: {edge_id!r}")
+                raise ValueError(f"Пропуск или пересечение в покрытии ребра {edge_id!r}")
             previous = interval.end_m
         if previous != total_length:
-            raise ValueError(f"incomplete edge coverage: {edge_id!r}")
+            raise ValueError(f"Покрытие ребра {edge_id!r} неполное")
 
     result = {}
     for edge_id, amounts in lengths.items():
@@ -345,10 +345,10 @@ def speed_factor(level: int, factors: Mapping[int, float] = TRAFFIC_SPEED_FACTOR
     """Вернуть коэффициент скорости для уровня пробки."""
 
     if type(level) is not int or not 1 <= level <= 11:
-        raise ValueError(f"invalid traffic level: {level!r}")
+        raise ValueError(f"Недопустимый уровень пробок: {level!r}")
     if level == 11:
-        raise ValueError("traffic level 11 closes the edge")
+        raise ValueError("Уровень пробок 11 закрывает ребро")
     factor = factors.get(level)
     if type(factor) not in (int, float) or not isfinite(factor) or factor <= 0 or factor > 1:
-        raise ValueError(f"invalid speed factor for level {level}")
+        raise ValueError(f"Недопустимый коэффициент скорости для уровня пробок {level}")
     return float(factor)

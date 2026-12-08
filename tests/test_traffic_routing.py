@@ -88,7 +88,7 @@ def test_closed_path_excluded() -> None:
     current = context(data, levels)
     assert current.graph[1][2][0]["car_access"] is False
     assert fastest(data, levels) == Route(LONG)
-    with pytest.raises(ValueError, match="invalid route|closed edge"):
+    with pytest.raises(ValueError, match="Некорректный маршрут|закрыто для проезда"):
         calculate_travel_time(Route(SHORT), current, TimeModel(data.edges, levels))
 
 

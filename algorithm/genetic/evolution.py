@@ -138,9 +138,9 @@ def snapshot_generation(
     """Сохранить популяцию и события текущего поколения."""
 
     if not population:
-        raise ValueError("cannot snapshot an empty population")
+        raise ValueError("Нельзя сохранить снимок пустой популяции")
     if stats.accepted != len(population):
-        raise ValueError("snapshot stats do not match population size")
+        raise ValueError("Статистика снимка не соответствует размеру популяции")
     copied: list[Individual] = []
     for person in population:
         metrics = person.metrics
@@ -148,7 +148,7 @@ def snapshot_generation(
             type(value) not in (int, float) or not isfinite(value)
             for value in (person.j, metrics.length_m, metrics.time_s, metrics.complexity)
         ):
-            raise ValueError("snapshot requires finite J/L/T/C")
+            raise ValueError("Для снимка нужны конечные значения J/L/T/C")
         copied.append(Individual(
             Route(tuple(tuple(edge) for edge in person.route.edges)), person.j,
             RouteMetrics(metrics.length_m, metrics.time_s, metrics.complexity),
@@ -334,7 +334,7 @@ def run_evolution(run_input: RunInput) -> RunResult:
     fitness = config.fitness
     if any(type(level) is not int or not 1 <= level <= 11
            for level in run_input.traffic_levels.values()):
-        return failed("invalid_input", "invalid traffic level")
+        return failed("invalid_input", "Недопустимый уровень пробок")
     history: list[GenerationSnapshot] = []
     best: Individual | None = None
     scales: NormalizationScales | None = None
@@ -353,9 +353,9 @@ def run_evolution(run_input: RunInput) -> RunResult:
             return failed("unknown_required_speeds", "Неизвестна скорость на доступной дороге")
         initial = tuple(Route(tuple(route.edges)) for route in run_input.initial_population)
         if len(initial) != ga.population_size:
-            return failed("invalid_initial_population", "P0 must contain exactly N routes")
+            return failed("invalid_initial_population", "В P0 должно быть ровно N маршрутов")
         if max(Counter(route_signature(route) for route in initial).values()) > ga.max_copies:
-            return failed("invalid_initial_population", "P0 exceeds max copies")
+            return failed("invalid_initial_population", "В P0 превышен предел повторов маршрутов")
 
         def measure(route: Route) -> RouteMetrics:
             length = calculate_length(route, routes, time_model)
@@ -372,13 +372,13 @@ def run_evolution(run_input: RunInput) -> RunResult:
         if fitness.normalization_mode == "auto":
             scales = run_input.auto_scales or compute_scales(initial_metrics)
             if validate_manual_scales(scales).errors:
-                return failed("invalid_input", "invalid shared auto scales")
+                return failed("invalid_input", "Некорректные общие автоматические масштабы")
         else:
             scales = NormalizationScales(
                 fitness.time_reference_s, fitness.length_reference_m, fitness.complexity_reference,
             )
             if validate_manual_scales(scales).errors:
-                return failed("invalid_input", "invalid manual scales")
+                return failed("invalid_input", "Некорректные ручные масштабы")
         weights = resolve_preset(fitness.preset, fitness.weights)
 
         def assess(route: Route, metrics: RouteMetrics) -> Individual:
@@ -404,7 +404,7 @@ def run_evolution(run_input: RunInput) -> RunResult:
             if step.error is not None:
                 return failed("generation_failed", step.error, history, best, scales, step)
             if len(step.population) != ga.population_size:
-                return failed("generation_failed", "generation size differs from N", history, best, scales, step)
+                return failed("generation_failed", "Размер поколения не совпадает с N", history, best, scales, step)
             snapshot = snapshot_generation(step.population, summarize_events(step.events),
                                            step.events, generation=len(history))
             history.append(snapshot)

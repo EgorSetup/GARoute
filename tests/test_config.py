@@ -30,7 +30,7 @@ def test_invalid_elitism() -> None:
 
     report = validate_config(invalid)
 
-    assert any("elite_count" in error for error in report.errors)
+    assert any("Число элитных особей" in error for error in report.errors)
     assert not report.ready_for_run
 
 
@@ -40,8 +40,8 @@ def test_bad_integer_input_is_reported() -> None:
 
     report = validate_config(invalid)
 
-    assert any("population_size" in error for error in report.errors)
-    assert any("min_waypoints" in error for error in report.errors)
+    assert any("Размер популяции" in error for error in report.errors)
+    assert any("Минимальное число промежуточных точек" in error for error in report.errors)
 
 
 def test_nonfinite_values() -> None:
@@ -51,8 +51,8 @@ def test_nonfinite_values() -> None:
 
     report = validate_config(replace(config, ga=invalid_ga, fitness=invalid_fitness))
 
-    assert any("mutation_probability" in error for error in report.errors)
-    assert any("time_reference_s" in error for error in report.errors)
+    assert any("Вероятность мутации" in error for error in report.errors)
+    assert any("Эталон времени" in error for error in report.errors)
     assert not report.ready_for_run
 
 

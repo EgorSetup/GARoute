@@ -53,7 +53,7 @@ def _node_lonlat(graph: nx.MultiDiGraph, node: Hashable) -> tuple[float, float]:
     attrs = graph.nodes[node]
     point = (float(attrs["x"]), float(attrs["y"]))
     if not all(isfinite(value) for value in point):
-        raise ValueError
+        raise ValueError("Координаты узла должны быть конечными числами")
     return point
 
 
@@ -64,16 +64,16 @@ def _geometry(graph: nx.MultiDiGraph, edge_id: EdgeId, attrs: Mapping[str, objec
     if raw is None:
         return start, end
     if not isinstance(raw, LineString):
-        raise ValueError(f"edge {edge_id!r} has unsupported geometry")
+        raise ValueError(f"Для ребра {edge_id!r} задан неподдерживаемый тип геометрии")
     coords = tuple((float(x), float(y)) for x, y in raw.coords)
     if len(coords) < 2 or any(not all(isfinite(value) for value in pair) for pair in coords):
-        raise ValueError(f"edge {edge_id!r} has invalid geometry")
+        raise ValueError(f"Для ребра {edge_id!r} задана некорректная геометрия")
     near = lambda a, b: abs(a[0] - b[0]) <= 1e-6 and abs(a[1] - b[1]) <= 1e-6
     if near(coords[0], start) and near(coords[-1], end):
         return coords
     if near(coords[-1], start) and near(coords[0], end):
         return tuple(reversed(coords))
-    raise ValueError(f"edge {edge_id!r} geometry does not meet its nodes")
+    raise ValueError(f"Геометрия ребра {edge_id!r} не совпадает с координатами его узлов")
 
 
 def _way_ids(value: object) -> tuple[int, ...]:
@@ -98,7 +98,7 @@ def build_road_data(raw: RawRoadData, *, urban_context: bool = False) -> Normali
 
     graph = raw.graph
     if not isinstance(graph, nx.MultiDiGraph):
-        raise ValueError("road data requires a directed MultiDiGraph")
+        raise ValueError("Дорожные данные должны быть ориентированным мультиграфом")
     edges: dict[EdgeId, RoadEdge] = {}
     way_edges: dict[int, list[EdgeId]] = {}
     for u, v, key, attrs in graph.edges(keys=True, data=True):
@@ -110,7 +110,7 @@ def build_road_data(raw: RawRoadData, *, urban_context: bool = False) -> Normali
         else:
             length_m = float(raw_length)
         if not isfinite(length_m) or length_m <= 0:
-            raise ValueError
+            raise ValueError("Длина ребра должна быть положительной и конечной")
         raw_speed = _selected_speed(attrs)
         speed_kph = _speed_kph(raw_speed)
         symbolic = {"RU:urban": 60.0, "RU:living_street": 20.0}
@@ -237,7 +237,7 @@ def _search(
             attributes = context.graph[node][neighbor][key]
             edge_cost = 1.0 if weight is None else float(weight(edge_id, attributes))
             if not isfinite(edge_cost) or edge_cost <= 0:
-                raise ValueError("edge weight must be positive and finite")
+                raise ValueError("Вес ребра должен быть положительным и конечным")
             if neighbor == end:
                 if outgoing is None or is_turn_allowed(edge_id, outgoing, context.turn_rules):
                     enqueue(cost + edge_cost, neighbor, edge_id, path + (edge_id,), visited | {neighbor})

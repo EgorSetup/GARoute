@@ -110,5 +110,5 @@ def test_dispatch_selected_method(route_context: RouteContext) -> None:
     policy = MutationPolicy(favor_three)
     assert mutate(GAConfig(mutation_method="A").mutation_method, parent, route_context, FixedPairRandom((0, 2)), policy) == mutate_subroute(parent, route_context, FixedPairRandom((0, 2)), policy)
     assert mutate(GAConfig(mutation_method="B").mutation_method, parent, route_context, FixedPairWaypointRandom((0, 2), 3), policy) == mutate_via_waypoint(parent, route_context, FixedPairWaypointRandom((0, 2), 3), policy)
-    with pytest.raises(ValueError, match="unknown mutation method"):
+    with pytest.raises(ValueError, match="Неизвестный метод мутации"):
         mutate("C", parent, route_context, Random(0), policy)

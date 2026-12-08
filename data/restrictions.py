@@ -39,7 +39,7 @@ def build_forbidden_turns(
     for relation in relations:
         relation_id = relation.get("id")
         if type(relation_id) is not int:
-            raise ValueError("restriction relation has no numeric ID")
+            raise ValueError("Связь ограничения не содержит числового идентификатора")
         tags = relation.get("tags")
         members = relation.get("members")
         if not isinstance(tags, dict) or not isinstance(members, list):

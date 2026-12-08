@@ -42,13 +42,13 @@ def compute_scales(metrics: Sequence[RouteMetrics]) -> NormalizationScales:
     """Вычислить эталоны по всей начальной популяции."""
 
     if not metrics:
-        raise ValueError("empty P0 metrics")
+        raise ValueError("В P0 нет показателей маршрутов")
     for item in metrics:
         if any(not _finite_number(value)
                for value in (item.time_s, item.length_m, item.complexity)):
-            raise ValueError("nonfinite P0 metrics")
+            raise ValueError("Показатели маршрутов P0 должны быть конечными числами")
         if item.time_s <= 0 or item.length_m <= 0 or item.complexity < 0:
-            raise ValueError("invalid P0 metrics")
+            raise ValueError("Некорректные показатели маршрутов P0")
     count = len(metrics)
     scales = NormalizationScales(
         fsum(item.time_s for item in metrics) / count,
@@ -56,5 +56,5 @@ def compute_scales(metrics: Sequence[RouteMetrics]) -> NormalizationScales:
         max(1.0, fsum(item.complexity for item in metrics) / count),
     )
     if validate_manual_scales(scales).errors:
-        raise ValueError("invalid automatic scales")
+        raise ValueError("Некорректные автоматические масштабы")
     return scales

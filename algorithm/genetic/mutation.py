@@ -23,9 +23,9 @@ def mutate_subroute(
 
     parent = individual.route
     if not validate_route(parent, context).valid:
-        raise ValueError("mutation parent must be a valid route")
+        raise ValueError("Родительская особь должна содержать допустимый маршрут")
     if not callable(policy.weight_strategy):
-        raise ValueError("mutation weight strategy is required")
+        raise ValueError("Нужно указать стратегию весов мутации")
 
     start_index, end_index = sorted(rng.sample(range(len(parent.edges) + 1), 2))
     vertices = (context.start,) + tuple(edge[1] for edge in parent.edges)
@@ -56,9 +56,9 @@ def mutate_via_waypoint(
 
     parent = individual.route
     if not validate_route(parent, context).valid:
-        raise ValueError("mutation parent must be a valid route")
+        raise ValueError("Родительская особь должна содержать допустимый маршрут")
     if not callable(policy.weight_strategy):
-        raise ValueError("mutation weight strategy is required")
+        raise ValueError("Нужно указать стратегию весов мутации")
     start_index, end_index = sorted(rng.sample(range(len(parent.edges) + 1), 2))
     vertices = (context.start,) + tuple(edge[1] for edge in parent.edges)
     start, end = vertices[start_index], vertices[end_index]
@@ -98,4 +98,4 @@ def mutate(
         return mutate_subroute(individual, context, rng, policy)
     if method == "B":
         return mutate_via_waypoint(individual, context, rng, policy)
-    raise ValueError("unknown mutation method")
+    raise ValueError("Неизвестный метод мутации")
