@@ -19,7 +19,6 @@ from data.osm_loader import RoadData
 from data.restrictions import TurnRules, apply_access_to_graph
 from data.road_graph import NormalizedRoadData, check_reachability
 from data.traffic import SegmentCollection, assign_edge_levels
-from visualization.animation import PlaybackState
 
 
 @dataclass(slots=True)
@@ -43,7 +42,7 @@ class UIState:
         "graph": False, "traffic": True, "routes": True, "map": True,
     })
     refresh_layers: Callable[[], None] | None = None
-    show_generation_frame: Callable[[object | None], None] | None = None
+    show_generation_frame: Callable[..., None] | None = None
     refresh_playback: Callable[[], None] | None = None
     refresh_charts: Callable[[], None] | None = None
     turn_rules: TurnRules = field(default_factory=TurnRules)
@@ -71,11 +70,10 @@ class UIState:
     create_p0: Callable[[], object] | None = None
     load_roads: Callable[[], object] | None = None
     graph_load_failed: bool = False
-    playback: PlaybackState = field(default_factory=PlaybackState)
+    generation_index: int = 0
     run_results: list[object] = field(default_factory=list)
     saved_runs: list[object] = field(default_factory=list)
     generation_history: list[object] = field(default_factory=list)
-    chart_data: dict[str, object] = field(default_factory=dict)
     selected_run_id: str | None = None
     active_run_id: str | None = None
     active_run_input: object | None = None
@@ -249,31 +247,18 @@ def apply_setting_change(state: UIState, pending: PendingChange) -> bool:
     return True
 
 
-def propose_display_change(state: UIState, key: str, value: object) -> PendingChange:
-    """Проверить параметр показа, который не удаляет расчётную историю."""
-
-    if key != "playback_speed":
-        return PendingChange(key, value, None, ("Неизвестный параметр показа",))
-    speed = _numeric_input(value)
-    if speed is None or speed <= 0:
-        return PendingChange(key, value, None, ("Скорость должна быть положительной",))
-    return PendingChange(key, speed, state.config)
-
-
 def request_condition_change(state: UIState, change: PendingChange) -> PendingChange:
     """Применить безопасную правку сразу либо сохранить предложение до ответа."""
 
     if change.errors or change.candidate is None:
         return change
-    if state.active_run_id is not None and change.key != "playback_speed":
+    if state.active_run_id is not None:
         return PendingChange(change.key, change.value, None, ("Расчёт уже выполняется",))
-    if state.initial_population_running and change.key != "playback_speed":
+    if state.initial_population_running:
         return PendingChange(change.key, change.value, None, ("Формирование P0 ещё выполняется",))
     if state.pending_change is not None:
         return PendingChange(change.key, change.value, None, ("Есть незавершённое изменение",))
-    if change.key == "playback_speed":
-        state.playback.speed = change.value
-    elif change.key in ("endpoint_a", "endpoint_b"):
+    if change.key in ("endpoint_a", "endpoint_b"):
         old = getattr(state, change.key)
         if old != change.value and state.endpoint_a is not None and state.endpoint_b is not None:
             state.pending_change = change
@@ -282,7 +267,7 @@ def request_condition_change(state: UIState, change: PendingChange) -> PendingCh
             apply_setting_change(state, change)
     elif change.key == "preset" or (change.key not in ("traffic_edit", "traffic_reset")
                                       and change.candidate == state.config) or not (
-        state.run_results or state.generation_history or state.chart_data or state.initial_population
+        state.run_results or state.generation_history or state.initial_population
     ):
         apply_setting_change(state, change)
     elif change.key not in (
@@ -385,7 +370,6 @@ def confirm_change(state: UIState) -> UIState:
     state.run_results.clear()
     state.saved_runs.clear()
     state.generation_history.clear()
-    state.chart_data.clear()
     state.selected_run_id = None
     state.active_run_input = None
     state.active_condition_key = None
@@ -394,7 +378,7 @@ def confirm_change(state: UIState) -> UIState:
     state.run_status = "idle"
     state.run_error = None
     state.highlighted_route_ids.clear()
-    state.playback = PlaybackState()
+    state.generation_index = 0
     if state.refresh_playback is not None:
         state.refresh_playback()
     if state.refresh_charts is not None:

@@ -99,7 +99,7 @@ def test_select_own_history(route_context: RouteContext) -> None:
     state.refresh_charts = lambda: refreshed.append(state.selected_run_id)
     assert select_run(state, first)
     assert state.generation_history == list(state.saved_runs[0].outcome.history)
-    assert state.playback.generation_index == 0
+    assert state.generation_index == 0
     assert refreshed == [first]
     assert not select_run(state, "missing")
     assert set_run_visibility(state, second, False)

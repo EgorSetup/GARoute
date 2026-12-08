@@ -1,10 +1,14 @@
-"""Четыре графика только из сохранённых чисел поколений."""
+"""Четыре статичных PNG-графика из сохранённой истории поколений."""
 
+from base64 import b64encode
 from dataclasses import dataclass
+from io import BytesIO
 from statistics import fmean, median
 from typing import Callable, Sequence
 
-import plotly.graph_objects as go
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
 from nicegui import ui
 
 from algorithm.genetic.evolution import GenerationSnapshot
@@ -30,7 +34,6 @@ class CostStatistics:
 
 def cost_statistics(history: Sequence[GenerationSnapshot]) -> tuple[CostStatistics, ...]:
     """Min/mean/median/max J полной сохранённой популяции."""
-
     return tuple(CostStatistics(
         snapshot.generation,
         min((person.j for person in snapshot.population if person.eligible), default=None),
@@ -42,7 +45,6 @@ def cost_statistics(history: Sequence[GenerationSnapshot]) -> tuple[CostStatisti
 
 def diversity_percentage(population: Sequence[Individual]) -> float:
     """Среднее попарное расстояние Жаккара направленных EdgeId в процентах."""
-
     count = len(population)
     if count < 2:
         return 0.0
@@ -56,116 +58,98 @@ def diversity_percentage(population: Sequence[Individual]) -> float:
     return 100 * distance_sum * 2 / (count * (count - 1))
 
 
-def _figure(title: str, y_title: str) -> go.Figure:
-    figure = go.Figure()
-    figure.update_layout(
-        title=title, xaxis_title="Поколение", yaxis_title=y_title,
-        margin=dict(l=42, r=12, t=30, b=32), height=190,
-        template="plotly_white", legend=dict(orientation="h", y=-0.28),
-    )
-    return figure
+def _figure(y_label: str):
+    fig, axis = plt.subplots(figsize=(7, 2.7), dpi=110)
+    fig.patch.set_facecolor("#ffffff")
+    axis.set_facecolor("#ffffff")
+    axis.set_xlabel("Поколение")
+    axis.set_ylabel(y_label)
+    axis.grid(alpha=0.2)
+    return fig, axis
 
 
-def build_convergence_chart(history: Sequence[GenerationSnapshot]) -> go.Figure:
-    figure = _figure(CHART_TITLES[0], "J, безразмерная стоимость")
+def _png(fig) -> bytes:
+    buffer = BytesIO()
+    fig.tight_layout()
+    try:
+        fig.savefig(buffer, format="png")
+        return buffer.getvalue()
+    finally:
+        plt.close(fig)
+
+
+def build_convergence_chart(history: Sequence[GenerationSnapshot]) -> bytes:
+    fig, axis = _figure("J, безразмерная стоимость")
     stats = cost_statistics(history)
-    figure.add_scatter(x=[s.generation for s in stats], y=[s.best for s in stats],
-                       mode="lines+markers", name="Лучшая J")
-    figure.add_scatter(x=[s.generation for s in stats], y=[s.mean for s in stats],
-                       mode="lines+markers", name="Средняя J")
-    return figure
+    x = [item.generation for item in stats]
+    axis.plot(x, [item.best if item.best is not None else float("nan") for item in stats],
+              "o-", label="Лучшая J")
+    axis.plot(x, [item.mean for item in stats], "o-", label="Средняя J")
+    axis.legend(fontsize=8)
+    return _png(fig)
 
 
-def build_diversity_chart(history: Sequence[GenerationSnapshot]) -> go.Figure:
-    figure = _figure(CHART_TITLES[1], "Среднее расстояние Жаккара, %")
-    figure.update_yaxes(range=[0, 100])
-    figure.add_scatter(x=[s.generation for s in history],
-                       y=[diversity_percentage(s.population) for s in history],
-                       mode="lines+markers", name="Разнообразие")
-    return figure
+def build_diversity_chart(history: Sequence[GenerationSnapshot]) -> bytes:
+    fig, axis = _figure("Расстояние Жаккара, %")
+    axis.plot([item.generation for item in history],
+              [diversity_percentage(item.population) for item in history], "o-")
+    axis.set_ylim(0, 100)
+    return _png(fig)
 
 
-def build_quality_chart(history: Sequence[GenerationSnapshot]) -> go.Figure:
-    figure = _figure(CHART_TITLES[2], "J, безразмерная стоимость")
+def build_quality_chart(history: Sequence[GenerationSnapshot]) -> bytes:
+    fig, axis = _figure("J, безразмерная стоимость")
     stats = cost_statistics(history)
-    for name, values in (("Лучшая J", [s.best for s in stats]),
-                         ("Медианная J", [s.median for s in stats]),
-                         ("Худшая J", [s.worst for s in stats])):
-        figure.add_scatter(x=[s.generation for s in stats], y=values,
-                           mode="lines+markers", name=name)
-    return figure
-
-
-def build_operations_chart(history: Sequence[GenerationSnapshot]) -> go.Figure:
-    figure = _figure(CHART_TITLES[3], "Число событий")
+    x = [item.generation for item in stats]
     for name, values in (
-        ("Успешные скрещивания", [s.stats.crossover_changes for s in history]),
-        ("Успешные мутации", [s.stats.mutation_changes for s in history]),
-        ("Отбраковки", [s.stats.rejected_candidates for s in history]),
+        ("Лучшая J", [item.best if item.best is not None else float("nan") for item in stats]),
+        ("Медианная J", [item.median for item in stats]),
+        ("Худшая J", [item.worst for item in stats]),
     ):
-        figure.add_bar(x=[s.generation for s in history], y=values, name=name)
-    figure.update_layout(barmode="group")
-    return figure
+        axis.plot(x, values, "o-", label=name)
+    axis.legend(fontsize=8)
+    return _png(fig)
+
+
+def build_operations_chart(history: Sequence[GenerationSnapshot]) -> bytes:
+    fig, axis = _figure("Число событий")
+    positions = list(range(len(history)))
+    series = (
+        ("Успешные скрещивания", [item.stats.crossover_changes for item in history]),
+        ("Успешные мутации", [item.stats.mutation_changes for item in history]),
+        ("Отбраковки", [item.stats.rejected_candidates for item in history]),
+    )
+    for offset, (name, values) in zip((-0.25, 0, 0.25), series):
+        axis.bar([position + offset for position in positions], values, width=0.24, label=name)
+    axis.set_xticks(positions, [str(item.generation) for item in history])
+    axis.legend(fontsize=7)
+    return _png(fig)
 
 
 BUILDERS = (build_convergence_chart, build_diversity_chart,
             build_quality_chart, build_operations_chart)
 
 
-def _plot(figure: go.Figure) -> None:
-    """Не вызывать Plotly resize у скрытой вкладки NiceGUI."""
-
-    options = figure.to_plotly_json()
-    options["config"] = {"responsive": False}
-    ui.plotly(options).classes("w-full")
-
-
 def render_charts(history_supplier: Callable[[], Sequence[GenerationSnapshot]]) -> Callable[[], None]:
-    """Обновлять четыре места и увеличение только при смене истории."""
-
-    figures: list[go.Figure | None] = [None] * 4
-    with ui.dialog() as enlarged, ui.card().classes("chart-enlarged"):
-        enlarged_body = ui.column().classes("w-full")
-        ui.button("Закрыть", on_click=enlarged.close).props("flat")
-
-    def show(index: int) -> None:
-        enlarged_body.clear()
-        with enlarged_body:
-            if figures[index] is None:
-                ui.label(CHART_TITLES[index]).classes("panel-heading")
-                ui.label("Нет данных поколений.").classes("panel-copy")
-            else:
-                _plot(figures[index])
-        enlarged.open()
-
+    """Вставить четыре PNG подряд; перерисовывать только при смене истории."""
     containers = []
-
-    def chart_card(index: int) -> None:
-        with ui.card().classes("w-full chart-placeholder"):
-            body = ui.column().classes("w-full")
-            containers.append(body)
-            ui.button("Увеличить", icon="open_in_full",
-                      on_click=lambda i=index: show(i)).props("flat dense")
-
     with ui.column().classes("w-full chart-list"):
-        chart_card(0)
-        chart_card(1)
-        with ui.expansion("Другие графики", value=False).classes("w-full"):
-            chart_card(2)
-            chart_card(3)
+        for title in CHART_TITLES:
+            with ui.card().classes("w-full chart-placeholder"):
+                ui.label(title).classes("panel-heading")
+                containers.append(ui.column().classes("w-full"))
 
     def refresh() -> None:
         history = tuple(history_supplier())
         for index, container in enumerate(containers):
             container.clear()
-            figures[index] = BUILDERS[index](history) if history else None
             with container:
-                if figures[index] is None:
-                    ui.label("Нет данных поколений. График появится после расчёта.").classes(
-                        "panel-copy"
-                    )
+                if history:
+                    png = BUILDERS[index](history)
+                    uri = "data:image/png;base64," + b64encode(png).decode("ascii")
+                    ui.image(uri).classes("w-full")
                 else:
-                    _plot(figures[index])
+                    ui.label("Нет данных поколений.").classes("panel-copy")
 
     refresh()
     return refresh

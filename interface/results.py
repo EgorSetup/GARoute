@@ -1,6 +1,5 @@
 """Пустой каркас результатов и воспроизведения без вымышленных запусков."""
 
-from time import monotonic
 from typing import Callable
 
 from nicegui import ui
@@ -18,9 +17,6 @@ from config import penalty_catalog
 from interface.controls import RoutePreview, UIState
 from interface.run_state import SavedRun, select_run, set_run_visibility
 from visualization.charts import cost_statistics, diversity_percentage, render_charts
-from visualization.animation import (
-    ORIGIN_COLORS, advance, pause, play, seek, set_index, set_playback_speed,
-)
 
 
 def generation_failure_detail(outcome: RunResult) -> str | None:
@@ -32,11 +28,6 @@ def generation_failure_detail(outcome: RunResult) -> str | None:
     reasons = ", ".join(f"{name}: {count}" for name, count in step.rejections) or "не указаны"
     return (f"Попыток: {step.attempts}; принято {step.accepted_count}; "
             f"причины отказов: {reasons}. Попробуйте другие параметры ГА.")
-
-
-def _disabled_playback_button(label: str, icon: str) -> None:
-    button = ui.button(label, icon=icon).props("outline dense").disable()
-    button.tooltip("История поколений пока отсутствует")
 
 
 def population_status_text(result: PopulationResult) -> str:
@@ -95,133 +86,62 @@ def render_route_metrics(metrics: RoutePreview, breakdown: PenaltyBreakdown,
 
 
 def build_playback_controls(state: UIState, on_refresh: Callable[[], None] | None = None) -> None:
-    """Показать сохранённые поколения без повторного вызова расчёта."""
+    """Листать сохранённые поколения вручную без таймера и перерасчёта."""
 
     with ui.element("section").classes("results-section"):
         ui.label("Воспроизведение поколений").classes("panel-heading")
-        with ui.expansion("Обозначения", value=False).classes("w-full"):
-            with ui.row().classes("w-full gap-1"):
-                for origin, title in (("elite", "Элита"), ("crossover", "Потомок"),
-                                      ("mutation", "Мутант"), ("retired", "Выбыл"),
-                                      ("best", "Лучший")):
-                    ui.label(title).style(
-                        f"background:{ORIGIN_COLORS[origin]};color:white;padding:2px 7px;"
-                        "border-radius:4px;font-size:11px;"
-                    )
-        summary = ui.label("Истории поколений нет. Перемотка станет доступна после расчёта.").classes(
-            "panel-copy"
-        )
-        last_tick = [monotonic()]
-        rendered: list[tuple[int, int] | None] = [None]
-
-        def move(index: int) -> None:
-            if not state.generation_history:
-                return
-            set_index(state.playback, state.generation_history, index)
-            refresh()
-
-        def start() -> None:
-            play(state.playback)
-            last_tick[0] = monotonic()
-            refresh()
-
-        def stop() -> None:
-            pause(state.playback)
-            refresh()
+        summary = ui.label("Истории поколений нет.").classes("panel-copy")
+        rendered: list[tuple[object, int] | None] = [None]
 
         def step(delta: int) -> None:
             if state.generation_history:
-                move(max(0, min(len(state.generation_history) - 1,
-                                state.playback.generation_index + delta)))
+                state.generation_index = max(0, min(
+                    len(state.generation_history) - 1, state.generation_index + delta,
+                ))
+                refresh()
 
         with ui.element("div").classes("playback-actions"):
-            back_button = ui.button("Шаг назад", on_click=lambda: step(-1), icon="skip_previous").props("outline dense")
-            play_button = ui.button("Воспроизвести", on_click=start, icon="play_arrow").props("outline dense")
-            pause_button = ui.button("Пауза", on_click=stop, icon="pause").props("outline dense")
-            next_button = ui.button("Шаг вперёд", on_click=lambda: step(1), icon="skip_next").props("outline dense")
-        slider = ui.slider(
-            min=0, max=1, value=0,
-            on_change=lambda e: move(int(e.value)) if e.value is not None
-            and int(e.value) != state.playback.generation_index else None,
-        ).disable().classes(
-            "w-full"
-        )
-
-        def change_speed(e) -> None:
-            try:
-                set_playback_speed(state.playback, e.value)
-            except ValueError:
-                speed_input.set_value(state.playback.speed)
-
-        speed_input = ui.number(
-            "Скорость, ×", value=state.playback.speed, step=0.5,
-            on_change=change_speed,
-        ).props("outlined dense").style("width:110px")
+            back_button = ui.button("Шаг влево", on_click=lambda: step(-1)).props("outline dense")
+            next_button = ui.button("Шаг вправо", on_click=lambda: step(1)).props("outline dense")
 
         def refresh() -> None:
             history = state.generation_history
-            count = len(history)
-            state.playback.generation_count = count
-            playback_timer.active = state.playback.playing and count > 1
-            if not count:
-                summary.set_text("Истории поколений нет. Перемотка станет доступна после расчёта.")
-                for button in (back_button, play_button, pause_button, next_button):
-                    button.disable()
-                slider.disable()
+            if not history:
+                state.generation_index = 0
+                summary.set_text("Истории поколений нет.")
+                back_button.disable()
+                next_button.disable()
                 if rendered[0] is not None and state.show_generation_frame is not None:
                     state.show_generation_frame(None)
                 rendered[0] = None
-                if on_refresh is not None:
-                    on_refresh()
-                return
-            index = state.playback.generation_index
-            frame = seek(history, index)
-            snapshot = frame.snapshot
-            best = snapshot.population[snapshot.best_index]
-            best_text = f"{best.j:.4f}" if best.eligible else "нет допустимой"
-            summary.set_text(
-                f"{len(snapshot.population)} особей · лучшая J {best_text} · "
-                f"отклонено {snapshot.stats.rejected_candidates}"
-            )
-            slider.props(f"max={max(1, count - 1)}")
-            if slider.value != index:
-                slider.set_value(index)
-            slider.enable()
-            for button in (back_button, play_button, pause_button, next_button):
-                button.enable()
-            if index == 0:
-                back_button.disable()
-            if index == count - 1:
-                next_button.disable()
-            if state.playback.playing:
-                play_button.disable()
             else:
-                pause_button.disable()
-            if count <= 1:
-                play_button.disable()
-            key = (state.selected_run_id or id(history), index)
-            if key != rendered[0]:
-                if state.show_generation_frame is not None:
-                    state.show_generation_frame(frame)
-                rendered[0] = key
+                index = min(state.generation_index, len(history) - 1)
+                state.generation_index = index
+                snapshot = history[index]
+                best = snapshot.population[snapshot.best_index]
+                best_text = f"{best.j:.4f}" if best.eligible else "нет допустимой"
+                summary.set_text(
+                    f"Поколение {index}/{len(history) - 1} · {len(snapshot.population)} особей · "
+                    f"лучшая J {best_text} · отклонено {snapshot.stats.rejected_candidates}"
+                )
+                (back_button.disable if index == 0 else back_button.enable)()
+                (next_button.disable if index == len(history) - 1 else next_button.enable)()
+                key = (state.selected_run_id or id(history), index)
+                if key != rendered[0]:
+                    if state.show_generation_frame is not None:
+                        state.show_generation_frame(snapshot, history[index - 1] if index else None)
+                    rendered[0] = key
             if on_refresh is not None:
                 on_refresh()
 
-        def on_tick() -> None:
-            now = monotonic()
-            elapsed = now - last_tick[0]
-            last_tick[0] = now
-            if advance(state.playback, elapsed):
-                refresh()
-
         state.refresh_playback = refresh
-        playback_timer = ui.timer(0.1, on_tick, active=False)
         refresh()
 
 
 def build_results_panel(state: UIState) -> None:
-    """Сначала показать эволюцию, затем подробности P0 и сравнение запусков."""
+    """Сначала шаги поколений и графики, затем подробности и сравнение."""
 
+    playback_holder = ui.column().classes("w-full")
     ui.label("Результаты").classes("panel-heading")
     overview = ui.label("Сформируйте P0 и запустите расчёт").classes("result-overview")
     metrics_line = ui.label("").classes("panel-copy")
@@ -232,7 +152,7 @@ def build_results_panel(state: UIState) -> None:
             overview.set_text("Сформируйте P0 и запустите расчёт")
             metrics_line.set_text("")
             return
-        snapshot = history[state.playback.generation_index]
+        snapshot = history[state.generation_index]
         stats = cost_statistics((snapshot,))[0]
         eligible = [person for person in snapshot.population if person.eligible]
         best_text = f"{stats.best:.4f}" if stats.best is not None else "нет допустимой"
@@ -248,8 +168,10 @@ def build_results_panel(state: UIState) -> None:
             f"{length_time} · разнообразие {diversity_percentage(snapshot.population):.0f}%"
         )
 
-    build_playback_controls(state, refresh_overview)
-    state.refresh_charts = render_charts(lambda: state.generation_history)
+    with playback_holder:
+        build_playback_controls(state, refresh_overview)
+    with ui.expansion("Графики", value=True).classes("w-full"):
+        state.refresh_charts = render_charts(lambda: state.generation_history)
     refresh_overview()
 
     with ui.expansion("P0 и штрафы", value=False).classes("w-full"):

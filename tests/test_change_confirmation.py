@@ -9,7 +9,6 @@ from interface.controls import (
     UIState,
     cancel_change,
     confirm_change,
-    propose_display_change,
     propose_fitness_change,
     propose_penalty_change,
     propose_setting_change,
@@ -21,18 +20,15 @@ from interface.run_state import apply_run_completion, start_run
 from interface.map_view import clear_run_layers
 from test_map_layers import FakeMap
 from test_results import completed, prepared_state, switch_preset
-from visualization.animation import advance
-from visualization.animation import PlaybackState
 
 
 def fixture_state() -> UIState:
     state = UIState()
     state.run_results.append(object())
     state.generation_history.append(object())
-    state.chart_data["convergence"] = [1.0]
     state.selected_run_id = "test-run"
     state.highlighted_route_ids.add("test-route")
-    state.playback = PlaybackState(2, 1, True, 2.0)
+    state.generation_index = 1
     return state
 
 
@@ -48,7 +44,7 @@ def test_cancel_preserves_all() -> None:
     assert state.pending_change is None
     assert state.config == old
     assert state.run_results == [result]
-    assert state.playback.playing
+    assert state.generation_index == 1
     assert state.selected_run_id == "test-run"
 
 
@@ -61,11 +57,9 @@ def test_confirm_clears_all() -> None:
     assert state.pending_change is None
     assert state.run_results == []
     assert state.generation_history == []
-    assert state.chart_data == {}
     assert state.selected_run_id is None
     assert state.highlighted_route_ids == set()
-    assert not state.playback.has_history
-    assert not state.playback.playing
+    assert state.generation_index == 0
 
 
 def test_preset_keeps_results() -> None:
@@ -88,16 +82,6 @@ def test_editing_fixed_preset_weights_applies_without_confirmation() -> None:
     assert state.run_results == []
 
 
-def test_display_change_keeps_results() -> None:
-    state = fixture_state()
-    change = propose_display_change(state, "playback_speed", 1.5)
-    request_condition_change(state, change)
-    assert state.pending_change is None
-    assert state.playback.speed == 1.5
-    assert len(state.run_results) == 1
-    assert state.generation_history
-
-
 def test_reselect_manual_mode_keeps_references() -> None:
     state = UIState()
     request_condition_change(state, propose_fitness_change(state, "normalization_mode", "manual"))
@@ -114,8 +98,7 @@ def two_run_state(context: RouteContext) -> UIState:
     completed(state)
     switch_preset(state, "fast")
     completed(state)
-    state.playback.playing = True
-    state.chart_data["old"] = [1.0]
+    state.generation_index = 1
     return state
 
 
@@ -153,7 +136,7 @@ def test_real_series_cancel_and_confirm_each_condition(route_context: RouteConte
     assert tuple(state.saved_runs) == previous_runs
     assert tuple(state.generation_history) == previous_history
     assert state.series_condition_key == previous_key
-    assert state.playback.playing and state.selected_run_id == previous_runs[-1].run_id
+    assert state.generation_index == 1 and state.selected_run_id == previous_runs[-1].run_id
 
     observed = []
     state.refresh_playback = lambda: observed.append(("playback", len(state.generation_history)))
@@ -165,8 +148,7 @@ def test_real_series_cancel_and_confirm_each_condition(route_context: RouteConte
     assert not state.saved_runs and not state.run_results and not state.generation_history
     assert state.base_population is None and state.base_scales is None
     assert state.selected_run_id is None and state.series_condition_key is None
-    assert not state.playback.playing and not advance(state.playback, 100)
-    assert not state.chart_data
+    assert state.generation_index == 0
     assert ("playback", 0) in observed and ("charts", 0) in observed
     assert ("cards", 0) in observed and ("layers", 0) in observed
 
@@ -229,12 +211,11 @@ def test_confirm_removes_run_playback_and_population_layers(route_context: Route
     assert len(map_element.removed) == 4
 
 
-def test_preset_and_display_keep_real_series(route_context: RouteContext) -> None:
+def test_preset_keeps_real_series(route_context: RouteContext) -> None:
     state = two_run_state(route_context)
     saved = tuple(state.saved_runs)
     history = tuple(state.generation_history)
     request_condition_change(state, propose_fitness_change(state, "preset", "short"))
-    request_condition_change(state, propose_display_change(state, "playback_speed", 2))
     assert state.pending_change is None
     assert tuple(state.saved_runs) == saved and tuple(state.generation_history) == history
-    assert state.playback.speed == 2 and state.playback.playing
+    assert state.generation_index == 1

@@ -15,7 +15,7 @@ from test_results import completed, prepared_state
 def test_shared_condition_key(route_context: RouteContext) -> None:
     state = prepared_state(route_context)
     key = build_condition_key(state)
-    state.playback.speed = 2.5
+    state.generation_index = 2
     state.selected_run_id = "old"
     assert build_condition_key(state) == key
     state.traffic_levels[(1, 2, 0)] = 8

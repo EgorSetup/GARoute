@@ -12,7 +12,6 @@ from algorithm.evaluation.penalties import PenaltyPolicy, calculate_penalties, e
 from algorithm.models import AppConfig, ConditionKey, RouteContext
 from config import validate_config
 from interface.controls import UIState
-from visualization.animation import load_history
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,7 +143,7 @@ def apply_run_completion(state: UIState, run_id: str, outcome: RunResult) -> boo
                 state.series_condition_key = condition_key
         state.generation_history = list(outcome.history)
         state.selected_run_id = run_id
-        load_history(state.playback, state.generation_history)
+        state.generation_index = 0
     if state.refresh_run is not None:
         state.refresh_run()
     if outcome.status == "completed" and state.refresh_run_overlays is not None:
@@ -197,7 +196,7 @@ def select_run(state: UIState, run_id: str) -> bool:
     state.run_status = "completed"
     state.run_error = None
     state.generation_history = list(record.outcome.history)
-    load_history(state.playback, state.generation_history)
+    state.generation_index = 0
     if state.refresh_playback is not None:
         state.refresh_playback()
     if state.refresh_charts is not None:

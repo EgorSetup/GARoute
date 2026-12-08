@@ -34,7 +34,8 @@ from interface.controls import (
 )
 from interface.results import population_status_text
 from interface.run_state import SavedRun
-from visualization.animation import Frame, frame_layers
+from algorithm.genetic.evolution import GenerationSnapshot
+from visualization.history_view import generation_layers
 
 
 MAP_MODES = ("view", "A", "B", "traffic")
@@ -153,12 +154,13 @@ def clear_run_layers(map_element: Leaflet, layers: list[object]) -> None:
     layers.clear()
 
 
-def render_frame(map_element: Leaflet, frame: Frame, roads: NormalizedRoadData,
+def render_frame(map_element: Leaflet, snapshot: GenerationSnapshot,
+                 previous: GenerationSnapshot | None, roads: NormalizedRoadData,
                  existing_layers: list[object]) -> list[object]:
     """Показать фактические маршруты кадра и их сохранённое происхождение."""
 
     clear_run_layers(map_element, existing_layers)
-    for styled in frame_layers(frame):
+    for styled in generation_layers(snapshot, previous):
         feature = {"type": "Feature", "geometry": {
             "type": "LineString", "coordinates": route_geometry(styled.route, roads),
         }}
@@ -172,7 +174,7 @@ def render_frame(map_element: Leaflet, frame: Frame, roads: NormalizedRoadData,
     return existing_layers
 
 
-def create_map(state: UIState, *, status_label: Label, population_label: Label) -> MapHandle:
+def create_map(state: UIState) -> MapHandle:
     """Показать область, реальные дороги и привязанные к графу точки A/B."""
 
     with ui.element("div").classes("map-stage"):
@@ -182,6 +184,9 @@ def create_map(state: UIState, *, status_label: Label, population_label: Label) 
         tile_layer = map_element.layers[0]
         tile_layer.url_template = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
         tile_layer.options["attribution"] = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+        with ui.column().classes("map-feedback"):
+            status_label = ui.label("Загрузка дорог…").classes("panel-copy")
+            population_label = ui.label("").classes("panel-copy")
         markers: dict[str, object] = {}
         graph_layers: list[object] = []
         population_layers: list[object] = []
@@ -241,14 +246,15 @@ def create_map(state: UIState, *, status_label: Label, population_label: Label) 
 
         state.refresh_run_overlays = refresh_run_overlays
 
-        def show_generation_frame(frame: Frame | None) -> None:
-            if frame is None or state.normalized_roads is None:
+        def show_generation_frame(snapshot: GenerationSnapshot | None,
+                                  previous: GenerationSnapshot | None = None) -> None:
+            if snapshot is None or state.normalized_roads is None:
                 clear_run_layers(map_element, playback_layers)
                 return
             for layer in population_layers:
                 map_element.remove_layer(layer)
             population_layers.clear()
-            render_frame(map_element, frame, state.normalized_roads, playback_layers)
+            render_frame(map_element, snapshot, previous, state.normalized_roads, playback_layers)
             set_route_visibility(playback_layers)
 
         state.show_generation_frame = show_generation_frame
@@ -382,6 +388,8 @@ def create_map(state: UIState, *, status_label: Label, population_label: Label) 
                 state.graph_loading = True
                 state.graph_load_failed = False
                 status_label.set_text("Загрузка дорог…")
+                if state.refresh_run is not None:
+                    state.refresh_run()
                 if state.refresh_map_controls is not None:
                     state.refresh_map_controls()
                 try:
@@ -393,6 +401,8 @@ def create_map(state: UIState, *, status_label: Label, population_label: Label) 
                     show_load_error(MapHandle(map_element, status_label), error)
                     state.graph_loading = False
                     state.graph_load_failed = True
+                    if state.refresh_run is not None:
+                        state.refresh_run()
                     if state.refresh_map_controls is not None:
                         state.refresh_map_controls()
                     return
@@ -406,6 +416,8 @@ def create_map(state: UIState, *, status_label: Label, population_label: Label) 
                 state.graph_loaded = True
                 state.graph_loading = False
                 state.graph_load_failed = False
+                if state.refresh_run is not None:
+                    state.refresh_run()
                 for accessible in (True, False):
                     layer = _road_geojson(normalized, graph, accessible)
                     if layer["features"]:

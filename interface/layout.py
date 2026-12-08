@@ -5,7 +5,6 @@ from dataclasses import dataclass
 
 from nicegui import background_tasks, ui
 from nicegui.elements.tabs import TabPanels, Tabs
-from nicegui.elements.label import Label
 
 from interface.controls import (
     UIState, PendingChange, build_fitness_controls, build_ga_controls,
@@ -52,8 +51,7 @@ STYLE = """
   .mode-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px; }
   .mode-grid .q-btn { min-width: 0; padding: 4px 3px; font-size: 11px; }
   .layer-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px; }
-  .layer-grid .q-btn { min-width: 0; padding: 4px 3px; font-size: 11px; }
-  .layer-on { background: #167e91 !important; color: white !important; }
+  .layer-grid .q-toggle { min-width: 0; font-size: 12px; }
   .left-panel { display: flex; flex-direction: column; gap: 8px; }
   .left-bottom { margin-top: auto; }
   .mode-active { outline: 2px solid #167e91; outline-offset: -2px; }
@@ -62,6 +60,9 @@ STYLE = """
     border: 1px solid var(--line); border-radius: 12px; overflow: hidden;
     background: #f4f7f8; }
   .map-canvas { width: 100%; height: 100%; min-height: 500px; }
+  .map-feedback { position: absolute; left: 8px; top: 8px; z-index: 450;
+    max-width: min(420px, 85%); background: rgba(255,255,255,.9);
+    border-radius: 6px; padding: 2px 6px; pointer-events: none; }
   .right-panel { padding: 0; display: flex; flex-direction: column; min-height: 0; }
   .right-panel .q-tabs { border-bottom: 1px solid var(--line); }
   .right-panel .q-tab-panels { flex: 1; min-height: 0; overflow-y: auto; }
@@ -83,7 +84,6 @@ STYLE = """
   .chart-list { margin-top: 6px; gap: 6px; }
   .chart-placeholder { box-shadow: none; border: 1px dashed #b9cbd4;
     background: #f7fafb; min-height: 70px; padding: 4px; }
-  .chart-enlarged { width: min(90vw, 850px); min-height: 320px; }
   @media (max-width: 1120px) {
     .workspace { grid-template-columns: 200px minmax(0, 1fr); height: auto; }
     .right-panel { grid-column: 1 / -1; min-height: 300px; }
@@ -98,7 +98,7 @@ STYLE = """
 """
 
 
-def _build_left_panel(state: UIState, open_results) -> tuple[Label, Label]:
+def _build_left_panel(state: UIState, open_results) -> None:
     with ui.element("aside").classes("side-panel left-panel"):
         with ui.element("section").classes("panel-section"):
             with ui.element("div").classes("mode-grid"):
@@ -122,12 +122,10 @@ def _build_left_panel(state: UIState, open_results) -> tuple[Label, Label]:
                 if apply_run_completion(state, handle.run_id, outcome) and outcome.status == "completed":
                     open_results()
 
-            calculate_button = ui.button("Расчёт", on_click=calculate, icon="route").props(
+            calculate_button = ui.button("Расчёт", on_click=calculate).props(
                 "outline dense"
             ).classes("w-full")
             run_status = ui.label("").classes("panel-copy")
-            status_label = ui.label("Загрузка дорог…").classes("panel-copy")
-            population_label = ui.label("").classes("panel-copy")
             retry_button = ui.button(
                 "Повторить загрузку", on_click=lambda: state.load_roads() if state.load_roads else None,
             ).props("flat dense")
@@ -139,17 +137,8 @@ def _build_left_panel(state: UIState, open_results) -> tuple[Label, Label]:
                          and not state.initial_population_running)
                 (calculate_button.enable if ready and state.active_run_id is None
                  else calculate_button.disable)()
-                if state.run_status == "running":
-                    run_status.set_text("Идёт расчёт…")
-                elif state.run_error:
-                    if state.run_error == "attempts_exhausted":
-                        run_status.set_text("Не удалось заполнить поколение за ограниченное число попыток")
-                    else:
-                        run_status.set_text(f"Расчёт недоступен: {state.run_error}")
-                elif state.run_status == "completed":
-                    run_status.set_text("Расчёт завершён")
-                else:
-                    run_status.set_text("")
+                busy = state.graph_loading or state.initial_population_running or state.active_run_id is not None
+                run_status.set_text("Загрузка…" if busy else "")
 
             state.refresh_run = refresh_run
             refresh_run()
@@ -165,41 +154,27 @@ def _build_left_panel(state: UIState, open_results) -> tuple[Label, Label]:
                         button.props(add="color=positive unelevated", remove="outline")
                     else:
                         button.props(add="outline", remove="color=positive unelevated")
-                    if mode in ("A", "B"):
-                        button.set_text(("✓ " if selected else "") + ("Точка A" if mode == "A" else "Точка B"))
                 retry_button.set_visibility(state.graph_load_failed)
 
             state.refresh_map_controls = refresh_map_controls
             refresh_map_controls()
         with ui.element("section").classes("panel-section"):
             with ui.element("div").classes("layer-grid"):
-                layer_buttons = {
-                    key: ui.button(label, on_click=lambda name=key: toggle_layer(name)).props("outline dense")
-                    for key, label in (("graph", "Граф"), ("traffic", "Пробки"),
-                                       ("routes", "Маршруты"), ("map", "Карта"))
-                }
-
-            def toggle_layer(key: str) -> None:
-                state.layer_visibility[key] = not state.layer_visibility[key]
-                if state.refresh_layers is not None:
-                    state.refresh_layers()
-                refresh_layer_buttons()
-
-            def refresh_layer_buttons() -> None:
-                for key, button in layer_buttons.items():
-                    button.classes(add="layer-on" if state.layer_visibility[key] else None,
-                                   remove="layer-on" if not state.layer_visibility[key] else None)
-
-            refresh_layer_buttons()
+                for key, label in (("graph", "Граф"), ("traffic", "Пробки"),
+                                   ("routes", "Маршруты"), ("map", "Карта")):
+                    def set_layer(value: bool, name: str = key) -> None:
+                        state.layer_visibility[name] = value
+                        if state.refresh_layers is not None:
+                            state.refresh_layers()
+                    ui.switch(label, value=state.layer_visibility[key],
+                              on_change=lambda event, name=key: set_layer(event.value, name))
         with ui.element("section").classes("left-bottom"):
             reset_button = ui.button(
                 "Сброс пробок", on_click=lambda: state.request_traffic_reset()
                 if state.request_traffic_reset is not None else None,
-                icon="restart_alt",
             ).props("outline dense").classes("w-full")
             ui.button("Сброс настроек", on_click=lambda: state.reset_settings()
-                      if state.reset_settings is not None else None,
-                      icon="settings_backup_restore").props("outline dense").classes("w-full")
+                      if state.reset_settings is not None else None).props("outline dense").classes("w-full")
             reset_button.disable()
 
             def refresh_reset() -> None:
@@ -209,7 +184,6 @@ def _build_left_panel(state: UIState, open_results) -> tuple[Label, Label]:
                     reset_button.disable()
 
             state.refresh_traffic_controls = refresh_reset
-    return status_label, population_label
 
 
 def _build_right_panel(state: UIState) -> tuple[Tabs, TabPanels, object]:
@@ -291,10 +265,10 @@ def build_layout(state: UIState) -> ViewHandles:
     tabs_holder = {}
     with ui.element("div").classes("app-shell"):
         with ui.element("main").classes("workspace"):
-            status_labels = _build_left_panel(
+            _build_left_panel(
                 state, lambda: tabs_holder["tabs"].set_value(tabs_holder["results"]),
             )
-            map_view = create_map(state, status_label=status_labels[0], population_label=status_labels[1])
+            map_view = create_map(state)
             tabs, panels, results = _build_right_panel(state)
             tabs_holder["tabs"] = tabs
             tabs_holder["results"] = results

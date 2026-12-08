@@ -106,14 +106,46 @@ def working_penalty_maxima() -> tuple[float, ...]:
     return tuple(item.maximum_points for item in _PENALTY_CATALOG)
 
 
+# Настройки по умолчанию в порядке полей вкладки «Настройки».
+# 1. Начальная популяция; 2. ГА; 3. Мутация; 4. Стагнация.
+DEFAULT_GA_SETTINGS = {
+    "population_size": 10,
+    "initial_length_factor": 3.0,
+    "min_waypoints": 1,
+    "max_waypoints": 4,
+    "attempts_per_slot": 100,
+    "max_copies": 2,
+    "random_weight_strength": 1.0,  # Q06-C VERIFY
+    "elite_count": 2,
+    "crossover_probability": 0.8,
+    "tournament_size": 3,
+    "mutation_method": "A",
+    "mutation_probability": 0.3,
+    "stagnation_enabled": False,
+    "stagnation_window": 10,  # Q06-C VERIFY
+    "max_generations": 50,
+    "segment_length_m": 500.0,  # Длина сегмента пробки, без поля в настройках
+}
+
+# 5. Fitness; 6. Нормализация; 7. Штрафы.
+DEFAULT_FITNESS_SETTINGS = {
+    "preset": None,
+    "weights": None,
+    "easy_length_delta": EASY_DELTA_DEFAULT,
+    "easy_time_delta": EASY_DELTA_DEFAULT,
+    "normalization_mode": None,
+    "time_reference_s": None,
+    "length_reference_m": None,
+    "complexity_reference": None,
+    "penalties": working_penalty_defaults(),
+}
+
+
 def default_config() -> AppConfig:
     """Создать настройки с утверждёнными и явно помеченными VERIFY значениями."""
 
-    return AppConfig(ga=GAConfig(), fitness=FitnessConfig(
-        penalties=working_penalty_defaults(),
-        easy_length_delta=EASY_DELTA_DEFAULT,
-        easy_time_delta=EASY_DELTA_DEFAULT,
-    ))
+    return AppConfig(ga=GAConfig(**DEFAULT_GA_SETTINGS),
+                     fitness=FitnessConfig(**DEFAULT_FITNESS_SETTINGS))
 
 
 def _integer_at_least(value: object, minimum: int) -> bool:
