@@ -97,6 +97,31 @@ def _prepare_roads(segment_length: float):
     return raw, normalized, graph, turn_rules, segments, defaults, levels
 
 
+def _evaluate_initial_population(context: RouteContext, roads: NormalizedRoadData,
+                                 time_model: TimeModel, penalties: tuple[float, ...],
+                                 population: Sequence[Route]):
+    """Вычислить эталоны для уже построенной P0."""
+
+    policy = PenaltyPolicy(roads.edges)
+    references = recover(
+        lambda: compute_easy_references(context, time_model),
+        (ValueError, KeyError, OverflowError), lambda _: None,
+    )
+
+    def calculate_scales():
+        metrics = tuple(RouteMetrics(
+            calculate_length(route, context, time_model),
+            calculate_travel_time(route, context, time_model),
+            calculate_penalties(extract_penalty_events(route, context, policy), penalties),
+        ) for route in population)
+        return compute_scales(metrics)
+
+    scales = recover(calculate_scales, (ValueError, KeyError, OverflowError), lambda _: None)
+    scale_error = None if scales is not None else "Не удалось вычислить автоэталоны"
+    reference_error = None if references is not None else "Не удалось вычислить эталон длины и времени"
+    return scales, scale_error, references, reference_error
+
+
 def _road_geojson(roads: NormalizedRoadData, graph: nx.MultiDiGraph, accessible: bool) -> dict:
     """Построить GeoJSON-слой выбранных дорожных рёбер."""
 
@@ -484,31 +509,10 @@ def create_map(state: UIState) -> None:
                 easy_error = None
                 complete = len(result.population) == config.population_size
                 if complete and app_config.fitness.penalties is not None:
-                    def evaluate_p0():
-                        policy = PenaltyPolicy(roads.edges)
-                        references = recover(
-                            lambda: compute_easy_references(context, time_model),
-                            (ValueError, KeyError, OverflowError), lambda _: None,
-                        )
-                        reference_error = None if references is not None else "Не удалось вычислить эталон длины и времени"
-
-                        def evaluate_metrics():
-                            metrics = tuple(RouteMetrics(
-                                calculate_length(route, context, time_model),
-                                calculate_travel_time(route, context, time_model),
-                                calculate_penalties(
-                                    extract_penalty_events(route, context, policy),
-                                    app_config.fitness.penalties,
-                                ),
-                            ) for route in result.population)
-                            return compute_scales(metrics)
-
-                        scales = recover(
-                            evaluate_metrics, (ValueError, KeyError, OverflowError), lambda _: None,
-                        )
-                        scale_error = None if scales is not None else "Не удалось вычислить автоэталоны"
-                        return scales, scale_error, references, reference_error
-                    scales, scale_error, easy_refs, easy_error = await asyncio.to_thread(evaluate_p0)
+                    scales, scale_error, easy_refs, easy_error = await asyncio.to_thread(
+                        _evaluate_initial_population, context, roads, time_model,
+                        app_config.fitness.penalties, result.population,
+                    )
                 if (state.endpoint_a, state.endpoint_b, state.config) != (start, end, app_config):
                     finish()
                     return

@@ -59,8 +59,8 @@ def _record_population(record: SavedRun) -> PopulationResult:
     return PopulationResult(routes)
 
 
-def transfer_settings(state: UIState, record: SavedRun) -> bool:
-    """Применить настройки запуска и показать его лучший маршрут."""
+def _restore_road_conditions(state: UIState, record: SavedRun) -> bool:
+    """Вернуть точки и пробки, с которыми был выполнен запуск."""
 
     if (state.active_run_id is not None or state.initial_population_running
             or state.routing_graph is None or state.normalized_roads is None
@@ -69,10 +69,18 @@ def transfer_settings(state: UIState, record: SavedRun) -> bool:
         return False
     levels = dict(record.segment_levels)
     edge_levels = assign_edge_levels(state.traffic_segments, levels)
-    graph = apply_access_to_graph(state.normalized_roads, edge_levels)
-    state.config = record.config
     state.endpoint_a, state.endpoint_b = record.start, record.end
-    state.segment_levels, state.traffic_levels, state.routing_graph = levels, edge_levels, graph
+    state.segment_levels, state.traffic_levels = levels, edge_levels
+    state.routing_graph = apply_access_to_graph(state.normalized_roads, edge_levels)
+    return True
+
+
+def transfer_settings(state: UIState, record: SavedRun) -> bool:
+    """Применить настройки запуска и показать его лучший маршрут."""
+
+    if not _restore_road_conditions(state, record):
+        return False
+    state.config = record.config
     state.base_population = state.initial_population = _record_population(record)
     state.base_scales = record.outcome.scales
     state.run_status, state.ui_error = "idle", False
@@ -88,21 +96,13 @@ def transfer_settings(state: UIState, record: SavedRun) -> bool:
 def restore_initial_population(state: UIState, record: SavedRun) -> bool:
     """Вернуть начальную популяцию выбранного запуска."""
 
-    if (state.active_run_id is not None or state.initial_population_running
-            or state.routing_graph is None or state.normalized_roads is None
-            or state.traffic_segments is None or not record.initial_population
-            or record.start not in state.routing_graph or record.end not in state.routing_graph):
+    if not _restore_road_conditions(state, record):
         return False
-    levels = dict(record.segment_levels)
-    edge_levels = assign_edge_levels(state.traffic_segments, levels)
-    graph = apply_access_to_graph(state.normalized_roads, edge_levels)
     size = len(record.initial_population)
     ga = replace(state.config.ga, population_size=size,
                  elite_count=min(state.config.ga.elite_count, size - 1),
                  tournament_size=min(state.config.ga.tournament_size, size))
     state.config = replace(state.config, ga=ga)
-    state.endpoint_a, state.endpoint_b = record.start, record.end
-    state.segment_levels, state.traffic_levels, state.routing_graph = levels, edge_levels, graph
     state.base_population = _record_population(record)
     state.initial_population = None
     state.base_scales = None
