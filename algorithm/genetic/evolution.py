@@ -306,8 +306,11 @@ def run_evolution(run_input: RunInput) -> RunResult:
         initial_metrics = tuple(measure(route) for route in initial)
         easy_references = compute_easy_references(routes, time_model) if fitness.preset == "easy" else None
         easy_limits = EasyLimits(fitness.easy_length_delta, fitness.easy_time_delta)
-        eligible = (lambda metrics: check_easy_constraints(metrics, easy_references, easy_limits)) if (
-            fitness.preset == "easy") else None
+
+        def route_is_eligible(metrics: RouteMetrics) -> bool:
+            if fitness.preset != "easy":
+                return True
+            return check_easy_constraints(metrics, easy_references, easy_limits).eligible
 
         if fitness.normalization_mode == "auto":
             scales = run_input.auto_scales or compute_scales(initial_metrics)
@@ -320,9 +323,8 @@ def run_evolution(run_input: RunInput) -> RunResult:
         weights = resolve_preset(fitness.preset, fitness.weights)
 
         def assess(route: Route, metrics: RouteMetrics) -> Individual:
-            report = eligible(metrics) if eligible is not None else EligibilityReport(True)
             return Individual(route, evaluate_cost(metrics, weights, scales), metrics,
-                              report.eligible)
+                              route_is_eligible(metrics))
 
         def evaluate(route: Route) -> Individual:
             return assess(route, measure(route))
@@ -340,8 +342,6 @@ def run_evolution(run_input: RunInput) -> RunResult:
         while not should_stop(history, ga):
             step = build_next_generation(population, generation_context, rng, evaluate)
             if not step.population:
-                return failed(history, best, scales)
-            if len(step.population) != ga.population_size:
                 return failed(history, best, scales)
             snapshot = snapshot_generation(step.population, summarize_events(step.events),
                                            step.events, generation=len(history))
