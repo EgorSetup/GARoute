@@ -198,8 +198,8 @@ def build_visual_segments(
         if type(edge.length_m) not in (int, float) or not isfinite(edge.length_m) or edge.length_m <= 0:
             invalid_edges.add(edge_id)
             continue
-        measured = recover(lambda: _geometry_lengths(edge), (ValueError,), lambda error: error)
-        if isinstance(measured, ValueError):
+        measured = recover(lambda: _geometry_lengths(edge), (ValueError,), lambda _: None)
+        if measured is None:
             invalid_edges.add(edge_id)
             continue
         geometry_lengths[edge_id] = measured
@@ -212,9 +212,12 @@ def build_visual_segments(
             coverage: list[CoveredInterval] = []
             geometry: list[tuple[float, float]] = []
             accumulated = 0.0
-            name = next((raw for edge_id in chain
-                         if isinstance(raw := road_data.edges[edge_id].raw_attributes.get("name"), str)
-                         and raw.strip()), f"way {way_id}")
+            name = f"way {way_id}"
+            for edge_id in chain:
+                street_name = road_data.edges[edge_id].raw_attributes.get("name")
+                if isinstance(street_name, str) and street_name.strip():
+                    name = street_name
+                    break
 
             def flush() -> None:
                 nonlocal part_index, accumulated

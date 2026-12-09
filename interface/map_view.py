@@ -220,34 +220,9 @@ def create_map(state: UIState) -> None:
 
         state.refresh_traffic = refresh_traffic
 
-        def refresh_run_overlays() -> None:
-            clear_run_layers(map_element, run_layers)
-            if state.normalized_roads is None or state.displayed_run_id is None:
-                return
-            for record in state.saved_runs:
-                if (not isinstance(record, SavedRun) or record.run_id != state.displayed_run_id
-                        or record.outcome.best is None):
-                    continue
-                feature = {"type": "Feature", "geometry": {
-                    "type": "LineString",
-                    "coordinates": route_geometry(record.outcome.best.route, state.normalized_roads),
-                }}
-                run_layers.append(map_element.generic_layer(
-                    name="geoJSON", args=[feature, {"style": {
-                        "color": "#ffd21f", "weight": 8, "opacity": 1,
-                        "interactive": False,
-                    }}],
-                ))
-            set_route_visibility(run_layers)
+        def draw_best_route(record: SavedRun) -> None:
+            """Показать лучший маршрут выбранной карточки."""
 
-        state.refresh_run_overlays = refresh_run_overlays
-
-        def show_saved_best(record: SavedRun) -> None:
-            # Удалить старые маршруты перед показом лучшего результата запуска.
-            clear_run_layers(map_element, population_layers)
-            clear_run_layers(map_element, playback_layers)
-            clear_run_layers(map_element, run_layers)
-            state.displayed_run_id = record.run_id
             if record.outcome.best is None or state.normalized_roads is None:
                 return
             feature = {"type": "Feature", "geometry": {
@@ -261,6 +236,26 @@ def create_map(state: UIState) -> None:
                 }}],
             ))
             set_route_visibility(run_layers)
+
+        def refresh_run_overlays() -> None:
+            clear_run_layers(map_element, run_layers)
+            if state.normalized_roads is None or state.displayed_run_id is None:
+                return
+            for record in state.saved_runs:
+                if (not isinstance(record, SavedRun) or record.run_id != state.displayed_run_id
+                        or record.outcome.best is None):
+                    continue
+                draw_best_route(record)
+
+        state.refresh_run_overlays = refresh_run_overlays
+
+        def show_saved_best(record: SavedRun) -> None:
+            # Удалить старые маршруты перед показом лучшего результата запуска.
+            clear_run_layers(map_element, population_layers)
+            clear_run_layers(map_element, playback_layers)
+            clear_run_layers(map_element, run_layers)
+            state.displayed_run_id = record.run_id
+            draw_best_route(record)
 
         state.show_saved_best = show_saved_best
 
