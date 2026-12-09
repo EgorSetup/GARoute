@@ -28,7 +28,7 @@ from config import GAROUTE_BBOX, GAROUTE_URBAN_CONTEXT
 from data.osm_loader import OSMLoadError, load_road_network
 from data.restrictions import apply_access_to_graph, build_forbidden_turns
 from data.road_graph import NormalizedRoadData, build_road_data
-from data.traffic import assign_edge_levels, build_visual_segments, modeled_default_levels
+from data.traffic import SegmentCollection, assign_edge_levels, build_visual_segments, modeled_default_levels
 from interface.controls import (
     UIState, apply_condition_change,
     propose_traffic_edit, reset_traffic, select_endpoint,
@@ -131,6 +131,50 @@ def _road_geojson(roads: NormalizedRoadData, graph: nx.MultiDiGraph, accessible:
         if (graph[edge_id[0]][edge_id[1]][edge_id[2]]["car_access"] is True) == accessible
     ]
     return {"type": "FeatureCollection", "features": features}
+
+
+def _draw_roads(map_element: Leaflet, roads: NormalizedRoadData,
+                graph: nx.MultiDiGraph, visible: bool) -> list[object]:
+    """Показать проезжие и непроезжие рёбра двумя слоями."""
+
+    layers = []
+    for accessible in (True, False):
+        layer = _road_geojson(roads, graph, accessible)
+        if layer["features"]:
+            layers.append(map_element.generic_layer(name="geoJSON", args=[layer, {
+                "style": {"color": "#111111", "weight": 1,
+                          "opacity": 1 if visible else 0, "interactive": False},
+            }]))
+    return layers
+
+
+def _draw_traffic(map_element: Leaflet, segments: SegmentCollection) -> object | None:
+    """Показать сегменты пробок и включить редактирование щелчками."""
+
+    features = [{"type": "Feature", "properties": {"segment_id": visual.segment_id},
+                 "geometry": {"type": "LineString", "coordinates": visual.geometry_lonlat}}
+                for visual in segments.segments]
+    if not features:
+        return None
+    layer = map_element.generic_layer(name="geoJSON", args=[
+        {"type": "FeatureCollection", "features": features},
+        {"style": {"color": TRAFFIC_COLORS[0], "weight": 2, "opacity": 0.75}},
+    ])
+    layer.run_method(
+        ":eachLayer",
+        "function(segment){for(const [event,action] of "
+        "[['click','increase'],['contextmenu','decrease']]){"
+        "segment.on(event,function(){emitEvent('garoute-traffic-segment',"
+        "{segment_id:segment.feature.properties.segment_id,action:action});});}}",
+    )
+    map_element.run_map_method(
+        ":on", "'zoomend'",
+        "function(){const id=" + json.dumps(layer.id) + ";"
+        "const width=Math.max(0.8,Math.min(3,this.getZoom()-11));"
+        "this.eachLayer(function(candidate){if(candidate.id===id)"
+        "candidate.setStyle({weight:width});});}",
+    )
+    return layer
 
 
 def route_geometry(route: Route, roads: NormalizedRoadData) -> list[list[float]]:
@@ -411,37 +455,12 @@ def create_map(state: UIState) -> None:
                 state.graph_load_failed = False
                 if state.refresh_run is not None:
                     state.refresh_run()
-                for accessible in (True, False):
-                    layer = _road_geojson(normalized, graph, accessible)
-                    if layer["features"]:
-                        graph_layers.append(map_element.generic_layer(name="geoJSON", args=[layer, {
-                            "style": {"color": "#111111", "weight": 1,
-                                      "opacity": 1 if state.layer_visibility["graph"] else 0,
-                                      "interactive": False},
-                        }]))
-                features = [{"type": "Feature", "properties": {"segment_id": visual.segment_id},
-                             "geometry": {"type": "LineString", "coordinates": visual.geometry_lonlat}}
-                            for visual in segments.segments]
-                if features:
-                    layer = map_element.generic_layer(name="geoJSON", args=[
-                        {"type": "FeatureCollection", "features": features},
-                        {"style": {"color": TRAFFIC_COLORS[0], "weight": 2, "opacity": 0.75}},
-                    ])
+                graph_layers.extend(_draw_roads(
+                    map_element, normalized, graph, state.layer_visibility["graph"],
+                ))
+                layer = _draw_traffic(map_element, segments)
+                if layer is not None:
                     traffic_layers.append(layer)
-                    layer.run_method(
-                        ":eachLayer",
-                        "function(segment){for(const [event,action] of "
-                        "[['click','increase'],['contextmenu','decrease']]){"
-                        "segment.on(event,function(){emitEvent('garoute-traffic-segment',"
-                        "{segment_id:segment.feature.properties.segment_id,action:action});});}}",
-                    )
-                    map_element.run_map_method(
-                        ":on", "'zoomend'",
-                        "function(){const id=" + json.dumps(layer.id) + ";"
-                        "const width=Math.max(0.8,Math.min(3,this.getZoom()-11));"
-                        "this.eachLayer(function(candidate){if(candidate.id===id)"
-                        "candidate.setStyle({weight:width});});}",
-                    )
                     refresh_traffic()
                 refresh_layers()
                 if state.refresh_map_controls is not None:

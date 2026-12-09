@@ -279,6 +279,20 @@ def apply_condition_change(state: UIState, change: ChangeProposal) -> ChangeProp
     return change
 
 
+def _traffic_proposal(state: UIState, key: str, proposed: dict[str, int]) -> ChangeProposal:
+    """Проверить уровни сегментов и подготовить дорожный граф."""
+
+    if state.traffic_segments is None:
+        return ChangeProposal(key, None, None, ("Дорожные сегменты не готовы",))
+    levels = recover(
+        lambda: assign_edge_levels(state.traffic_segments, proposed),
+        (ValueError,), lambda _: None,
+    )
+    if levels is None:
+        return ChangeProposal(key, None, None, ("Не удалось обновить данные пробок",))
+    return ChangeProposal(key, (proposed, levels), state.config)
+
+
 def propose_traffic_edit(state: UIState, segment_id: str, delta: int) -> ChangeProposal:
     """Подготовить изменение уровня выбранного сегмента пробок."""
 
@@ -298,30 +312,13 @@ def propose_traffic_edit(state: UIState, segment_id: str, delta: int) -> ChangeP
         proposed.pop(segment_id, None)
     else:
         proposed[segment_id] = updated
-    levels = recover(lambda: assign_edge_levels(coverage, proposed), (ValueError,),
-                     lambda error: ChangeProposal(
-                         "traffic_edit", None, None, ("Не удалось обновить данные пробок",),
-                     ))
-    if isinstance(levels, ChangeProposal):
-        return levels
-    return ChangeProposal("traffic_edit", (proposed, levels), state.config)
+    return _traffic_proposal(state, "traffic_edit", proposed)
 
 
 def reset_traffic(state: UIState) -> ChangeProposal:
     """Подготовить сброс уровней пробок к исходным."""
 
-    if state.traffic_segments is None:
-        return ChangeProposal("traffic_reset", None, None, ("Дорожные сегменты не готовы",))
-    levels = recover(
-        lambda: assign_edge_levels(state.traffic_segments, state.base_segment_levels),
-        (ValueError,),
-        lambda error: ChangeProposal(
-            "traffic_reset", None, None, ("Не удалось обновить данные пробок",),
-        ),
-    )
-    if isinstance(levels, ChangeProposal):
-        return levels
-    return ChangeProposal("traffic_reset", (dict(state.base_segment_levels), levels), state.config)
+    return _traffic_proposal(state, "traffic_reset", dict(state.base_segment_levels))
 
 
 def select_endpoint(state: UIState, endpoint: str, node: object) -> ChangeProposal:
