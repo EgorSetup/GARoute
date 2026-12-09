@@ -122,7 +122,7 @@ def build_playback_controls(state: UIState, on_refresh: Callable[[], None] | Non
     with ui.element("section").classes("results-section"):
         ui.label("Воспроизведение поколений").classes("panel-heading")
         summary = ui.label("").classes("panel-copy")
-        rendered: list[tuple[object, int] | None] = [None]
+        rendered_key: tuple[object, int] | None = None
 
         def step(delta: int) -> None:
             if state.generation_history:
@@ -135,15 +135,16 @@ def build_playback_controls(state: UIState, on_refresh: Callable[[], None] | Non
             next_button = ui.button("Шаг вправо", on_click=lambda: step(1)).props("outline dense")
 
         def refresh() -> None:
+            nonlocal rendered_key
             history = state.generation_history
             if not history:
                 state.generation_index = 0
                 summary.set_text("")
                 back_button.disable()
                 next_button.disable()
-                if rendered[0] is not None and state.show_generation_frame is not None:
+                if rendered_key is not None and state.show_generation_frame is not None:
                     state.show_generation_frame(None)
-                rendered[0] = None
+                rendered_key = None
             else:
                 index = min(state.generation_index, len(history) - 1)
                 state.generation_index = index
@@ -155,10 +156,10 @@ def build_playback_controls(state: UIState, on_refresh: Callable[[], None] | Non
                 (back_button.disable if index == 0 else back_button.enable)()
                 (next_button.disable if index == len(history) - 1 else next_button.enable)()
                 key = (state.selected_run_id or id(history), index)
-                if key != rendered[0]:
+                if key != rendered_key:
                     if state.show_generation_frame is not None:
                         state.show_generation_frame(snapshot, history[index - 1] if index else None)
-                    rendered[0] = key
+                    rendered_key = key
             if on_refresh is not None:
                 on_refresh()
 
@@ -213,9 +214,9 @@ def build_results_panel(state: UIState) -> None:
 
     def refresh_overview() -> None:
         history = state.generation_history
+        metrics_line.set_text("")
         if not history:
             overview.set_text("")
-            metrics_line.set_text("")
             return
         snapshot = history[state.generation_index]
         stats = cost_statistics((snapshot,))[0]
