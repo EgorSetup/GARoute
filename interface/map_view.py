@@ -94,7 +94,7 @@ def _prepare_roads(segment_length: float):
         prepare, (ValueError,),
         lambda error: osm_error(error, "Не удалось подготовить дорожные данные"),
     )
-    return raw, normalized, graph, turn_rules, segments, defaults, levels
+    return normalized, graph, turn_rules, segments, defaults, levels
 
 
 def _evaluate_initial_population(context: RouteContext, roads: NormalizedRoadData,
@@ -440,7 +440,7 @@ def create_map(state: UIState) -> None:
                 )
                 if prepared is None:
                     return
-                (road_data, normalized, graph, turn_rules,
+                (normalized, graph, turn_rules,
                  segments, defaults, levels) = prepared
                 state.normalized_roads = normalized
                 state.routing_graph = graph
@@ -449,7 +449,6 @@ def create_map(state: UIState) -> None:
                 state.base_segment_levels = dict(defaults)
                 state.segment_levels = dict(defaults)
                 state.traffic_levels = levels
-                state.graph_version += 1
                 state.graph_loaded = True
                 state.graph_loading = False
                 state.graph_load_failed = False
@@ -518,7 +517,6 @@ def create_map(state: UIState) -> None:
                         finish()
                         return
                     state.base_population = base
-                result = base
                 if inputs_changed():
                     finish()
                     return
@@ -526,26 +524,24 @@ def create_map(state: UIState) -> None:
                 scale_error = None
                 easy_refs = None
                 easy_error = None
-                complete = len(result.population) == config.population_size
-                if complete and app_config.fitness.penalties is not None:
+                if app_config.fitness.penalties is not None:
                     scales, scale_error, easy_refs, easy_error = await asyncio.to_thread(
                         _evaluate_initial_population, context, roads, time_model,
-                        app_config.fitness.penalties, result.population,
+                        app_config.fitness.penalties, base.population,
                     )
                 if inputs_changed():
                     finish()
                     return
                 clear_population()
-                state.initial_population = result
+                state.initial_population = base
                 state.base_scales = scales
                 state.initial_scales = scales
                 state.initial_scale_error = scale_error
                 state.easy_references = easy_refs
                 state.easy_reference_error = easy_error
-                if complete:
-                    population_layers.extend(render_population(map_element, result.population, roads))
-                    set_route_visibility(population_layers)
-                if not complete or scale_error is not None or easy_error is not None:
+                population_layers.extend(render_population(map_element, base.population, roads))
+                set_route_visibility(population_layers)
+                if scale_error is not None or easy_error is not None:
                     set_error(True)
                 if state.refresh_normalization is not None:
                     state.refresh_normalization()

@@ -25,7 +25,6 @@ class UIState:
     config: AppConfig = field(default_factory=default_config)
     graph_loaded: bool = False
     graph_loading: bool = False
-    graph_version: int = 0
     normalized_roads: NormalizedRoadData | None = None
     routing_graph: nx.MultiDiGraph | None = None
     traffic_segments: SegmentCollection | None = None
