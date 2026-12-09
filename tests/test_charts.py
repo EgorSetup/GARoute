@@ -4,9 +4,10 @@ import pytest
 
 from algorithm.genetic.evolution import GenerationSnapshot, OperationStats
 from algorithm.models import Individual, Route, RouteMetrics
+from visualization import charts
 from visualization.charts import (
     build_convergence_chart, build_diversity_chart, build_operations_chart,
-    build_quality_chart, cost_statistics, diversity_percentage,
+    build_quality_chart, cost_statistics, diversity_percentage, quality_from_cost,
 )
 
 
@@ -27,12 +28,34 @@ def test_cost_statistics() -> None:
         snapshot(1, (person(1), person(1), person(4), person(10))),
     )
     stats = cost_statistics(history)
-    assert (stats[0].best, stats[0].mean, stats[0].median, stats[0].worst) == (1, 2, 2, 3)
-    assert (stats[1].best, stats[1].mean, stats[1].median, stats[1].worst) == (1, 4, 2.5, 10)
+    assert (stats[0].best, stats[0].mean) == (1, 2)
+    assert (stats[1].best, stats[1].mean) == (1, 4)
+    assert quality_from_cost(stats[0].mean) == pytest.approx(1 / 3)
+    assert quality_from_cost(stats[1].mean) == pytest.approx(1 / 5)
     convergence = build_convergence_chart(history)
     quality = build_quality_chart(history)
     assert convergence.startswith(b"\x89PNG\r\n\x1a\n")
     assert quality.startswith(b"\x89PNG\r\n\x1a\n")
+
+
+def test_quality_chart_shows_only_inverted_mean(monkeypatch: pytest.MonkeyPatch) -> None:
+    history = (snapshot(0, (person(1), person(3))),
+               snapshot(1, (person(1), person(9))))
+    original_figure = charts._figure
+    axes = []
+
+    def capture_figure(label: str):
+        figure, axis = original_figure(label)
+        axes.append(axis)
+        return figure, axis
+
+    monkeypatch.setattr(charts, "_figure", capture_figure)
+    build_quality_chart(history)
+    axis = axes[0]
+    assert axis.get_ylabel() == "Качество Q (0–1)"
+    assert len(axis.lines) == 1
+    assert list(axis.lines[0].get_ydata()) == pytest.approx((1 / 3, 1 / 6))
+    assert axis.get_ylim() == (0, 1)
 
 
 def test_ineligible_never_appears_as_best_chart_value() -> None:

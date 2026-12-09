@@ -3,12 +3,13 @@
 from base64 import b64encode
 from dataclasses import dataclass
 from io import BytesIO
-from statistics import fmean, median
+from statistics import fmean
 from typing import Callable, Sequence
 
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib.ticker import MaxNLocator
 from nicegui import ui
 
 from algorithm.genetic.evolution import GenerationSnapshot
@@ -18,7 +19,7 @@ from algorithm.models import Individual
 CHART_TITLES = (
     "Сходимость стоимости J",
     "Разнообразие популяции, %",
-    "Распределение качества J",
+    "Среднее качество",
     "История операций",
 )
 
@@ -28,8 +29,6 @@ class CostStatistics:
     generation: int
     best: float | None
     mean: float
-    median: float
-    worst: float
 
 
 def cost_statistics(history: Sequence[GenerationSnapshot]) -> tuple[CostStatistics, ...]:
@@ -38,9 +37,13 @@ def cost_statistics(history: Sequence[GenerationSnapshot]) -> tuple[CostStatisti
         snapshot.generation,
         min((person.j for person in snapshot.population if person.eligible), default=None),
         fmean(person.j for person in snapshot.population),
-        median(person.j for person in snapshot.population),
-        max(person.j for person in snapshot.population),
     ) for snapshot in history)
+
+
+def quality_from_cost(cost: float) -> float:
+    """Перевести неотрицательную стоимость J в качество от 0 до 1."""
+
+    return 1 / (1 + cost)
 
 
 def diversity_percentage(population: Sequence[Individual]) -> float:
@@ -98,16 +101,12 @@ def build_diversity_chart(history: Sequence[GenerationSnapshot]) -> bytes:
 
 
 def build_quality_chart(history: Sequence[GenerationSnapshot]) -> bytes:
-    fig, axis = _figure("J, безразмерная стоимость")
+    fig, axis = _figure("Качество Q (0–1)")
     stats = cost_statistics(history)
-    x = [item.generation for item in stats]
-    for name, values in (
-        ("Лучшая J", [item.best if item.best is not None else float("nan") for item in stats]),
-        ("Медианная J", [item.median for item in stats]),
-        ("Худшая J", [item.worst for item in stats]),
-    ):
-        axis.plot(x, values, "o-", label=name)
-    axis.legend(fontsize=8)
+    axis.plot([item.generation for item in stats],
+              [quality_from_cost(item.mean) for item in stats], "o-")
+    axis.xaxis.set_major_locator(MaxNLocator(integer=True))
+    axis.set_ylim(0, 1)
     return _png(fig)
 
 
