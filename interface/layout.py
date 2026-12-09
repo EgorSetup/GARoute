@@ -4,9 +4,11 @@ from nicegui import background_tasks, ui
 from nicegui.elements.tabs import Tabs
 
 from interface.controls import (
-    UIState, ChangeProposal, build_fitness_controls, build_ga_controls,
+    UIState, ChangeProposal, propose_settings_reset, apply_condition_change,
+)
+from interface.settings_view import (
+    build_fitness_controls, build_ga_controls,
     build_normalization_controls, build_penalty_controls,
-    propose_settings_reset, apply_condition_change,
 )
 from interface.map_view import create_map, set_map_mode
 from interface.results import build_results_panel
