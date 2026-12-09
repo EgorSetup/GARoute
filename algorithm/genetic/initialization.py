@@ -160,6 +160,30 @@ def generate_initial_population(
 
     accepted: list[Route] = []
     copies: Counter[tuple[EdgeId, ...]] = Counter()
+
+    def accept_route(route: Route) -> bool:
+        """Добавить маршрут, если он проходит ограничения P0."""
+
+        length = recover(
+            lambda: fsum(float(context.graph[u][v][key]["length"]) for u, v, key in route.edges),
+            (KeyError, TypeError, ValueError, OverflowError), lambda _: None,
+        )
+        if length is None or not check_initial_length(length, policy):
+            return False
+        if eligible is not None:
+            eligibility = recover(
+                lambda: eligible(route),
+                (ValueError, TypeError, ArithmeticError, KeyError), lambda _: None,
+            )
+            if not isinstance(eligibility, EligibilityReport) or not eligibility.eligible:
+                return False
+        signature = route_signature(route)
+        if copies[signature] >= config.max_copies:
+            return False
+        accepted.append(route)
+        copies[signature] += 1
+        return True
+
     waypoint_pool = None
     waypoint_order = None
     if len(context.graph) > 500:
@@ -177,62 +201,15 @@ def generate_initial_population(
         report = validate_route(route, context)
         if not report.valid:
             continue
-        length = recover(
-            lambda: fsum(float(context.graph[u][v][key]["length"]) for u, v, key in route.edges),
-            (KeyError, TypeError, ValueError, OverflowError), lambda _: None,
-        )
-        if length is None:
-            continue
-        if not check_initial_length(length, policy):
-            continue
-        if eligible is not None:
-            eligibility = recover(
-                lambda: eligible(route),
-                (ValueError, TypeError, ArithmeticError, KeyError), lambda _: None,
-            )
-            if eligibility is None:
-                continue
-            if not isinstance(eligibility, EligibilityReport):
-                continue
-            if not eligibility.eligible:
-                continue
-        signature = route_signature(route)
-        if copies[signature] >= config.max_copies:
-            continue
-        accepted.append(route)
-        copies[signature] += 1
+        accept_route(route)
     for _ in range(config.population_size - len(accepted)):
         for _ in range(config.attempts_per_slot):
             candidate = generate_candidate(context, config, rng, weight_strategy,
                                            waypoint_pool, waypoint_order)
             if candidate is None:
                 continue
-            route = candidate
-            length = recover(
-                lambda: fsum(float(context.graph[u][v][key]["length"]) for u, v, key in route.edges),
-                (KeyError, TypeError, ValueError, OverflowError), lambda _: None,
-            )
-            if length is None:
-                continue
-            if not check_initial_length(length, policy):
-                continue
-            if eligible is not None:
-                eligibility = recover(
-                    lambda: eligible(route),
-                    (ValueError, TypeError, ArithmeticError, KeyError), lambda _: None,
-                )
-                if eligibility is None:
-                    continue
-                if not isinstance(eligibility, EligibilityReport):
-                    continue
-                if not eligibility.eligible:
-                    continue
-            signature = route_signature(route)
-            if copies[signature] >= config.max_copies:
-                continue
-            accepted.append(route)
-            copies[signature] += 1
-            break
+            if accept_route(candidate):
+                break
         else:
             return PopulationResult(())
     return PopulationResult(tuple(accepted))

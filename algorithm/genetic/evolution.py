@@ -145,7 +145,7 @@ def build_next_generation(
 
     config = run_context.config
     routes = run_context.routes
-    empty = lambda: GenerationResult(())
+    empty = GenerationResult(())
     if (
         len(current) != config.population_size
         or type(config.population_size) is not int or config.population_size < 1
@@ -158,26 +158,21 @@ def build_next_generation(
             config.crossover_probability, config.mutation_probability,
         ))
     ):
-        return empty()
+        return empty
     if any(
         not validate_route(individual.route, routes).valid
         or type(individual.j) not in (int, float)
         or not isfinite(individual.j)
         for individual in current
     ):
-        return empty()
+        return empty
     if max(Counter(route_signature(individual.route) for individual in current).values()) > config.max_copies:
-        return empty()
+        return empty
     elite_pairs = sorted(enumerate(current), key=lambda pair: ranking_key(pair[1]))[:config.elite_count]
     accepted = [individual for _, individual in elite_pairs]
     copies = Counter(route_signature(individual.route) for individual in accepted)
     events = [GenerationEvent("elite", (parent_index,), child_index, accepted=True, origin="elite")
               for child_index, (parent_index, _) in enumerate(elite_pairs)]
-
-    def result(complete: bool = True) -> GenerationResult:
-        if not complete:
-            return GenerationResult(())
-        return GenerationResult(tuple(accepted), tuple(events))
 
     for _ in range(config.population_size - config.elite_count):
         for _ in range(config.attempts_per_slot):
@@ -203,19 +198,13 @@ def build_next_generation(
                 events.append(GenerationEvent("mutation", parents, changed=mutation.changed))
                 candidate = mutation.route
             report = validate_route(candidate, routes)
-            if not report.valid:
-                events.append(GenerationEvent("admission", parents, accepted=False))
-                continue
             signature = route_signature(candidate)
-            if copies[signature] >= config.max_copies:
+            if not report.valid or copies[signature] >= config.max_copies:
                 events.append(GenerationEvent("admission", parents, accepted=False))
                 continue
             evaluated = recover(
                 lambda: evaluate(candidate), (ValueError, TypeError, ArithmeticError), lambda _: None,
             )
-            if evaluated is None:
-                events.append(GenerationEvent("admission", parents, accepted=False))
-                continue
             if (
                 not isinstance(evaluated, Individual)
                 or evaluated.route != candidate
@@ -245,11 +234,11 @@ def build_next_generation(
             copies[signature] += 1
             break
         else:
-            return result(complete=False)
+            return empty
     elite_indices = {index for index, _ in elite_pairs}
     events.extend(GenerationEvent("retired", (index,), origin="retired")
                   for index in range(len(current)) if index not in elite_indices)
-    return result()
+    return GenerationResult(tuple(accepted), tuple(events))
 
 
 def should_stop(history: Sequence[GenerationSnapshot], config: GAConfig) -> bool:
