@@ -496,6 +496,10 @@ def create_map(state: UIState) -> None:
                 start, end = state.endpoint_a, state.endpoint_b
                 app_config = state.config
                 config = app_config.ga
+
+                def inputs_changed() -> bool:
+                    return (state.endpoint_a, state.endpoint_b, state.config) != (start, end, app_config)
+
                 context = RouteContext(graph, start, end, state.turn_rules)
                 time_model = TimeModel(roads.edges, dict(state.traffic_levels))
                 base = state.base_population
@@ -506,20 +510,16 @@ def create_map(state: UIState) -> None:
                         production_weight_strategy(config.random_weight_strength),
                         recover_with=lambda _: None, expected=(ValueError, OverflowError),
                     )
-                    if base is None:
+                    if base is None or len(base.population) != config.population_size:
                         set_error(True)
                         finish()
                         return
-                    if len(base.population) != config.population_size:
-                        set_error(True)
-                        finish()
-                        return
-                    if (state.endpoint_a, state.endpoint_b, state.config) != (start, end, app_config):
+                    if inputs_changed():
                         finish()
                         return
                     state.base_population = base
                 result = base
-                if (state.endpoint_a, state.endpoint_b, state.config) != (start, end, app_config):
+                if inputs_changed():
                     finish()
                     return
                 scales = None
@@ -532,7 +532,7 @@ def create_map(state: UIState) -> None:
                         _evaluate_initial_population, context, roads, time_model,
                         app_config.fitness.penalties, result.population,
                     )
-                if (state.endpoint_a, state.endpoint_b, state.config) != (start, end, app_config):
+                if inputs_changed():
                     finish()
                     return
                 clear_population()
