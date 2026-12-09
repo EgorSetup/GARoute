@@ -131,7 +131,7 @@ def _slice_geometry(edge: RoadEdge, distances: tuple[float, ...],
 
 
 def _chains(edges: tuple[EdgeId, ...]) -> tuple[tuple[EdgeId, ...], ...]:
-    """Собрать последовательные рёбра одной дороги в цепочки."""
+    """Продолжать дорогу только через единственный однозначный стык."""
 
     incoming: dict[object, list[EdgeId]] = defaultdict(list)
     outgoing: dict[object, list[EdgeId]] = defaultdict(list)

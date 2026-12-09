@@ -157,6 +157,13 @@ def _search(
     weight: EdgeWeight | None,
     complete: bool,
 ) -> Route | None:
+    """Найти простой путь с учётом направлений и запретов поворотов.
+
+    Быстрый режим хранит лучшую стоимость для вершины и входящего ребра.
+    Полный режим дополнительно различает уже посещённые вершины: иначе
+    дешёвый путь может закрыть единственный допустимый дальнейший проход.
+    """
+
     if start not in context.graph or end not in context.graph or start == end:
         return None
     large_graph = len(context.graph) > 500
@@ -191,6 +198,8 @@ def _search(
             best_cost[state] = cost
             heappush(queue, (cost, next(order), neighbor, edge_id, path, visited))
             return
+        # Отбрасываем состояние, если уже есть не более дорогой путь,
+        # посетивший не больше вершин.
         previous_labels = labels.setdefault(state, [])
         if any(old_cost <= cost and old_visited <= visited for old_cost, old_visited in previous_labels):
             return

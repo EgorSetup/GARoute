@@ -118,6 +118,45 @@ def _fetch_graph(cache_dir: Path) -> nx.MultiDiGraph:
     return _validate_graph(graph)
 
 
+def _request_osm_tile(session: requests.Session, box: tuple[float, ...]) -> bytes:
+    """Скачать XML одного участка области."""
+
+    response = session.get(
+        OSM_MAP_URL,
+        params={"bbox": ",".join(map(str, box))},
+        timeout=90,
+        headers={"User-Agent": "GARoute/0.1 (local educational application)"},
+    )
+    response.raise_for_status()
+    return response.content
+
+
+def _parse_restrictions(content: bytes) -> dict[int, dict]:
+    """Выбрать из XML отношения с запретами поворотов."""
+
+    root = ElementTree.fromstring(content)
+    if root.tag != "osm":
+        raise ValueError("Ответ OSM не является документом osm")
+    relations = {}
+    for element in root.iter("relation"):
+        tags = {tag.attrib["k"]: tag.attrib["v"] for tag in element.iter("tag")}
+        if tags.get("type") != "restriction":
+            continue
+        relation_id = int(element.attrib["id"])
+        members = [
+            {"type": member.attrib["type"], "ref": int(member.attrib["ref"]),
+             "role": member.attrib.get("role", "")}
+            for member in element.iter("member")
+        ]
+        relations[relation_id] = {
+            "type": "relation", "id": relation_id,
+            "members": members, "tags": tags,
+            "version": element.attrib.get("version"),
+            "timestamp": element.attrib.get("timestamp"),
+        }
+    return relations
+
+
 def _fetch_relations() -> tuple[dict, ...]:
     """Загрузить из OSM отношения, задающие ограничения поворотов."""
 
@@ -133,47 +172,17 @@ def _fetch_relations() -> tuple[dict, ...]:
     relations: dict[int, dict] = {}
     with requests.Session() as session:
         for box in boxes:
-            def request_tile():
-                response = session.get(
-                    OSM_MAP_URL,
-                    params={"bbox": ",".join(map(str, box))},
-                    timeout=90,
-                    headers={"User-Agent": "GARoute/0.1 (local educational application)"},
-                )
-                response.raise_for_status()
-                return response
-
-            response = recover(
-                request_tile,
+            content = recover(
+                lambda: _request_osm_tile(session, box),
                 (requests.RequestException,),
                 lambda error: osm_error(error, "Не удалось загрузить ограничения OSM"),
             )
-
-            def parse_response():
-                root = ElementTree.fromstring(response.content)
-                if root.tag != "osm":
-                    raise ValueError("Ответ OSM не является документом osm")
-                for element in root.iter("relation"):
-                    tags = {tag.attrib["k"]: tag.attrib["v"] for tag in element.iter("tag")}
-                    if tags.get("type") != "restriction":
-                        continue
-                    relation_id = int(element.attrib["id"])
-                    members = [
-                        {"type": member.attrib["type"], "ref": int(member.attrib["ref"]),
-                         "role": member.attrib.get("role", "")}
-                        for member in element.iter("member")
-                    ]
-                    relations[relation_id] = {
-                        "type": "relation", "id": relation_id,
-                        "members": members, "tags": tags,
-                        "version": element.attrib.get("version"),
-                        "timestamp": element.attrib.get("timestamp"),
-                    }
-            recover(
-                parse_response,
+            tile_relations = recover(
+                lambda: _parse_restrictions(content),
                 (ElementTree.ParseError, KeyError, ValueError),
                 lambda error: osm_error(error, "Ответ OSM с ограничениями имеет неверный формат"),
             )
+            relations.update(tile_relations)
     return tuple(relations[key] for key in sorted(relations))
 
 
